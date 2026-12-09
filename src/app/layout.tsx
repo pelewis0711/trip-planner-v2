@@ -3,6 +3,7 @@ import { DM_Sans, Fraunces, Geist_Mono } from "next/font/google";
 import AppChrome from "@/components/AppChrome";
 import Footer from "@/components/Footer";
 import AuthSync from "@/components/AuthSync";
+import WelcomeTutorial from "@/components/WelcomeTutorial";
 import RegisterServiceWorker from "@/components/RegisterServiceWorker";
 import "./globals.css";
 
@@ -59,6 +60,7 @@ export default function RootLayout({
         <AppChrome />
         <main className="flex flex-1 flex-col">{children}</main>
         <Footer />
+        <WelcomeTutorial />
       </body>
     </html>
   );

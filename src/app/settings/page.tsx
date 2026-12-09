@@ -8,6 +8,7 @@ import { useAuthStore } from "@/lib/store/auth";
 import { usePlanStore } from "@/lib/store/plan";
 import { useCustomHomesStore } from "@/lib/store/customHomes";
 import { isKnownCity } from "@/lib/resolveHome";
+import { REPLAY_TUTORIAL_EVENT } from "@/lib/tutorial";
 import { fetchUserSettings, saveUserSettings, rowToOnboardingValues } from "@/lib/supabase/settings";
 import OnboardingFlow, { EMPTY_ONBOARDING_DEFAULTS, type OnboardingResult, type OnboardingValues } from "@/components/onboarding/OnboardingFlow";
 
@@ -79,6 +80,12 @@ export default function SettingsPage() {
           <span className="block text-sm font-bold text-ink">Privacy &amp; notifications</span>
           <span className="mt-0.5 block text-xs text-muted">What people can see, who can find you</span>
         </Link>
+      </div>
+
+      <div className="mt-4 rounded-card border border-border bg-surface p-5">
+        <h2 className="font-heading text-xl font-semibold text-ink">App tutorial</h2>
+        <p className="mt-1 text-sm text-muted">Take a quick tour of every main page. Skip any section or leave whenever you like.</p>
+        <button type="button" className="btn btn-secondary btn-md mt-3 min-h-11" disabled={!user} onClick={() => window.dispatchEvent(new CustomEvent(REPLAY_TUTORIAL_EVENT, { detail: user?.id }))}>Replay tutorial</button>
       </div>
 
       <div className="mt-4 rounded-card border border-border bg-surface p-5">
