@@ -73,5 +73,6 @@ export async function saveUserSettings(
     console.error("Failed to save user_settings", error);
     return false;
   }
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("wherenext-setup-saved"));
   return true;
 }
