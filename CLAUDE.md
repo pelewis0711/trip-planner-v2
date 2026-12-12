@@ -97,7 +97,7 @@ Works on their very next try. A typo (capitals, leading dot, an `@`) is refused 
 **The public allowlist** (`PUBLIC_ROUTES` in `gate.ts` — adding to it is a deliberate decision, not housekeeping; its test pins the exact list):
 - `/welcome` — the signed-out front door.
 - `/login` — where you sign in.
-- `/auth/callback` — magic links and Google land here before a session exists.
+- `/auth/callback` — Google lands here before a session exists (email sign-in is a typed code since Phase 30; the route still accepts a magic link from an old email).
 - `/privacy` — readable before someone hands over an email.
 - `/shared/*` — public view-share links (Phase 2's Google-Docs model); collab links still require sign-in to join.
 - `/api/cron/*` — Vercel's scheduler has no session; each cron route checks `Authorization: Bearer $CRON_SECRET` itself and refuses everything (503) when `CRON_SECRET` isn't set (Phase 26 follow-up).
@@ -901,3 +901,28 @@ Verified: `tsc --noEmit` and eslint clean; vitest 369/371 (11 new step-4 tests, 
 **Final local checks, October 28, 2026**: TypeScript and lint pass. Production webpack build passes with network access for the existing fonts. Full Vitest suite with one worker: 381 passed, only the same two documented date-dependent launch-check failures (383 total); 15 Phase 29 database scenarios, 15 calculation/contract tests and 3 cron cases pass. A prior highly parallel run timed out under local load; the one-worker run completed all cases without extending test timeouts. Live signed-in/browser checks remain separate.
 
 **Integration check**: Main's activity-browser update `64e3e2e693c87032fb978aaedf1c23679bf4fb8a` arrived during preview verification. Preserved it in full and reconciled only the roadmap notes. Combined TypeScript/lint checks pass; full suite now has 391 passed and the same two known failures (393 total). No Phase 29 SQL change or reapplication was needed.
+
+## Phase 30 — Email sign-in by typed code + our own mail server (branch `fix/email-code-signin`)
+
+**Why (Dec 11–12, 2026)**: people couldn't sign in. Two problems, confirmed in Supabase's auth logs:
+1. **Email cap.** We were on Supabase's built-in test mailer, limited to **2 emails/hour for the whole project** (the log literally said `2/1h`). Every extra try hit 429 `over_email_send_rate_limit`. There is no user cap in the app.
+2. **Links used up by scanners.** A university mail scanner (Amazon cloud IPs) opened each magic link 4–11 s after sending. Links are single-use, so the student's own click then failed ("One-time token not found"). Then Illinois started **bouncing** the email outright: `550 5.7.0 Local Policy Violation - Suspected Phishing` — new domain + an email that is only a login link pointing at a different domain (`…supabase.co`).
+
+**Part A — own mail server (dashboard only, done Dec 12)**:
+- **Resend** sends for the domain `auth.usewherenext.com` (free plan: **100 emails/day, 3,000/month** — the next ceiling). Receiving is off (no MX record). The SMTP password is a Resend API key typed into Supabase by Parker; it is in neither the repo nor this file.
+- **DNS lives at GoDaddy** (nameservers `ns23/ns24.domaincontrol.com`), not Vercel. Records added: TXT `resend._domainkey.auth` (DKIM), CNAME `rsend.auth` and CNAME `send.auth` → `…forge.rmta.net`. GoDaddy's existing `_dmarc` (p=quarantine, relaxed) left alone; relaxed alignment passes for the subdomain.
+- **Supabase → Authentication → Emails → SMTP**: host `smtp.resend.com`, port 465, user `resend`, sender `WhereNext <noreply@auth.usewherenext.com>`. **Rate Limits → emails sent: 50/hour** (was 2). Don't turn off "Confirm email" to dodge limits.
+
+**Part B — typed code instead of a link**:
+- `/login`: email → `signInWithOtp` (same `shouldCreateUser: academic` grandfathering rule as Phase 22) → page switches to an 8-digit code field → `verifyOtp({ email, token, type: "email" })` → `router.replace(next)`. Code field: `inputMode="numeric"`, `autocomplete="one-time-code"`, digits-only clean-up so pasting "1234 5678" works, auto-checks on the last digit, 44 px tap targets. "Send a new code" with a live countdown; "Use a different email".
+- **Waiting state survives the mail app and a reload**: `{ email, sentAt, resendAt }` in localStorage (`wherenext.emailCode.pending`), dropped after the code's 1-hour life. Read in the first render (the form only renders in the browser — `/login` is static and `useSearchParams` sits under `<Suspense>`).
+- **Logic and copy in `src/lib/auth/emailCode.ts`** (tests: `emailCode.test.ts`). Gotchas it handles: Supabase's per-address cooldown and the hourly cap share the error code `over_email_send_rate_limit` — only the message ("after N seconds") tells them apart. A wrong code and an expired one share `otp_expired` — the page decides by the age of the newest code. A cooldown on the first send means a code went out moments ago, so the page goes to the code field anyway. Raw Supabase strings are never shown (the old page showed `{}` when the mail server failed).
+- **`EMAIL_CODE_LENGTH = 8`** must match Supabase → Sign In / Providers → Email → **Email OTP Length**. `CODE_LIFETIME_MS` (1 h) mirrors **Email OTP Expiration**; `RESEND_COOLDOWN_SECONDS` (60) mirrors the SMTP "minimum interval".
+- **Email templates** (`docs/email-templates/`): **both** "Magic Link" (returning users) and "Confirm signup" (new users) contain `{{ .Token }}` and **no link of any kind** — a scanner opening a link would also burn the code, and a link is what trips the phishing filter. Keep it that way when editing them.
+- `emailRedirectTo` is still sent and `/auth/callback` unchanged, so an old link-style email still works during the switch-over. Google sign-in untouched.
+- No migration.
+
+**Known, not fixed (reported to Parker, awaiting his call)**: `safeNext` lets `/.//evil.com` through as `//evil.com` (URL parsing collapses the `.` segment). `/login`'s `router.replace(next)` would follow that to another site; `/auth/callback` is safe because it prefixes the origin.
+
+**Verified**: `tsc` clean; `eslint` clean; Vitest 461/463 (all new tests pass; the 2 failures are the known date-dependent `launch-check.test.ts` ones, failing identically without this change); `next build` clean; local production server at phone width: code screen survives a reload with the countdown, a pasted spaced code auto-checks against Supabase and shows the plain "That code didn't work" message, "Use a different email" clears the wait. **Not verified here**: a real code arriving and signing in (needs the deploy + templates).
+

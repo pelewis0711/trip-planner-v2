@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -15,6 +15,20 @@ import {
   type SignupRejection,
 } from "@/lib/auth/academicEmail";
 import { safeNext } from "@/lib/auth/gate";
+import {
+  EMAIL_CODE_LENGTH,
+  classifySendError,
+  classifyVerifyError,
+  clearPending,
+  isCompleteCode,
+  loadPending,
+  normalizeCode,
+  pendingAfterSend,
+  problemMessage,
+  savePending,
+  secondsUntilResend,
+  type PendingCode,
+} from "@/lib/auth/emailCode";
 
 /** Reads the ?error= that /auth/callback sets after a refused Google sign-up. */
 function rejectionFromUrl(value: string | null): SignupRejection | null {
@@ -35,9 +49,21 @@ function LoginForm() {
   // Only ever a path on this site -- an unchecked ?next= is an open redirect.
   const next = safeNext(searchParams.get("next"));
   const urlError = searchParams.get("error");
-  const [email, setEmail] = useState("");
-  const [sent, setSent] = useState(false);
-  const [loading, setLoading] = useState<"email" | "google" | null>(null);
+  // The waiting-for-a-code state survives the mail app and a reload (see
+  // emailCode.ts). Read during the first render: this form only ever renders in
+  // the browser (useSearchParams under <Suspense> skips server rendering on this
+  // static page), and the window check keeps it safe if that ever changes.
+  const [restored] = useState<PendingCode | null>(() =>
+    typeof window === "undefined" ? null : loadPending(window.localStorage, Date.now())
+  );
+  const [email, setEmail] = useState(restored?.email ?? "");
+  // Set once a code has been emailed: the page then shows the code field.
+  const [pending, setPending] = useState<PendingCode | null>(restored);
+  const [code, setCode] = useState("");
+  const [resendIn, setResendIn] = useState(0);
+  const [info, setInfo] = useState<string | null>(null);
+  const codeInput = useRef<HTMLInputElement>(null);
+  const [loading, setLoading] = useState<"email" | "google" | "verify" | "resend" | null>(null);
   const [error, setError] = useState<string | null>(
     urlError === "auth" ? "Sign-in didn't finish. Please try again." : null
   );
@@ -67,17 +93,24 @@ function LoginForm() {
     return url.toString();
   }
 
-  async function handleMagicLink(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setRejection(null);
-    const address = email.trim();
+  // Ticks the "Resend code in 42s" countdown.
+  useEffect(() => {
+    if (!pending) return;
+    const tick = () => setResendIn(secondsUntilResend(pending, Date.now()));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [pending]);
+
+  /** Sends (or re-sends) the code. Returns true if one is on its way. */
+  async function sendCode(address: string): Promise<boolean> {
     const academic = isAcademicEmail(address, patterns);
-    setLoading("email");
     const supabase = createClient();
     const { error } = await supabase.auth.signInWithOtp({
       email: address,
       options: {
+        // Only matters while an old link-style email template is still live
+        // (the minutes between a deploy and pasting the new templates).
         emailRedirectTo: callbackUrl(),
         // A non-school address may still SIGN IN -- accounts from before the
         // university-email rule are grandfathered -- but may not create an account.
@@ -85,10 +118,12 @@ function LoginForm() {
         shouldCreateUser: academic,
       },
     });
-    setLoading(null);
     if (!error) {
-      setSent(true);
-      return;
+      const fresh = pendingAfterSend(address, Date.now());
+      savePending(window.localStorage, fresh);
+      setPending(fresh);
+      setCode("");
+      return true;
     }
     const reason =
       !academic && (error.code === "otp_disabled" || error.message.includes("Signups not allowed"))
@@ -97,9 +132,84 @@ function LoginForm() {
     if (reason) {
       setNotAcademicHint(false);
       setRejection(reason);
-    } else {
-      setError(error.message);
+      return false;
     }
+    const problem = classifySendError(error);
+    if (problem.kind === "cooldown") {
+      // A code went to this address moments ago and is still good: go (or stay)
+      // on the code screen, with the countdown Supabase gave us.
+      const now = Date.now();
+      const waiting: PendingCode = {
+        email: address,
+        sentAt: pending?.email === address ? pending.sentAt : now,
+        resendAt: now + problem.seconds * 1000,
+      };
+      savePending(window.localStorage, waiting);
+      setPending(waiting);
+    }
+    setError(problemMessage(problem));
+    return false;
+  }
+
+  async function handleSendCode(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setRejection(null);
+    setLoading("email");
+    await sendCode(email.trim());
+    setLoading(null);
+  }
+
+  async function handleResend() {
+    if (!pending || resendIn > 0) return;
+    setError(null);
+    setInfo(null);
+    setLoading("resend");
+    const sent = await sendCode(pending.email);
+    setLoading(null);
+    if (sent) setInfo(`New code sent to ${pending.email}. Use the code in the newest email.`);
+  }
+
+  async function verify(token: string) {
+    if (!pending || loading !== null) return;
+    setError(null);
+    setInfo(null);
+    setLoading("verify");
+    const supabase = createClient();
+    const { error } = await supabase.auth.verifyOtp({ email: pending.email, token, type: "email" });
+    if (!error) {
+      clearPending(window.localStorage);
+      router.replace(next);
+      return; // keep the button in its loading state while the page changes
+    }
+    setLoading(null);
+    const problem = classifyVerifyError(error, pending.sentAt, Date.now());
+    setError(problemMessage(problem));
+    if (problem.kind === "expired") setCode("");
+    codeInput.current?.focus();
+  }
+
+  function handleCodeChange(raw: string) {
+    const cleaned = normalizeCode(raw);
+    setCode(cleaned);
+    setError(null);
+    // Typed or pasted the last digit: check it straight away.
+    if (isCompleteCode(cleaned) && cleaned !== code) void verify(cleaned);
+  }
+
+  function handleVerifySubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (isCompleteCode(code)) void verify(code);
+    else setError(`Enter all ${EMAIL_CODE_LENGTH} digits from the email.`);
+  }
+
+  function changeEmail() {
+    clearPending(window.localStorage);
+    setPending(null);
+    setCode("");
+    setError(null);
+    setInfo(null);
+    setRejection(null);
   }
 
   async function handleGoogle() {
@@ -111,7 +221,7 @@ function LoginForm() {
       options: { redirectTo: callbackUrl() },
     });
     if (error) {
-      setError(error.message);
+      setError("Couldn't open Google sign-in. Please try again.");
       setLoading(null);
     }
     // on success the browser navigates away to Google, so no further state change here
@@ -126,17 +236,78 @@ function LoginForm() {
           pick your school account.
         </p>
 
-        {sent ? (
-          <div className="mt-6 rounded-lg border border-success/30 bg-success/10 px-4 py-3 text-sm text-success">
-            Check <span className="font-semibold">{email}</span> for a sign-in link.
-          </div>
+        {pending ? (
+          <form onSubmit={handleVerifySubmit} className="mt-6 space-y-3" noValidate>
+            <p className="text-sm text-ink">
+              We emailed an {EMAIL_CODE_LENGTH}-digit code to{" "}
+              <span className="font-semibold break-all">{pending.email}</span>. Enter it here.
+            </p>
+            <p className="text-xs text-muted">
+              Not there after a minute? Check Junk or Spam. You can switch to your mail app — this
+              page will wait for you.
+            </p>
+            <label htmlFor="email-code" className="sr-only">
+              {EMAIL_CODE_LENGTH}-digit code
+            </label>
+            <input
+              id="email-code"
+              ref={codeInput}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              autoComplete="one-time-code"
+              autoFocus
+              enterKeyHint="go"
+              placeholder={"0".repeat(EMAIL_CODE_LENGTH)}
+              value={code}
+              onChange={(e) => handleCodeChange(e.target.value)}
+              disabled={loading === "verify"}
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "login-error" : undefined}
+              className="min-h-12 w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-center font-mono text-2xl tracking-[0.3em] text-ink tabular-nums placeholder:text-border focus:border-primary focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={loading !== null || code.length === 0}
+              className="btn btn-primary btn-lg min-h-11 w-full"
+            >
+              {loading === "verify" ? "Checking…" : "Sign in"}
+            </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={loading !== null || resendIn > 0}
+                className="btn btn-ghost btn-md min-h-11"
+              >
+                {loading === "resend"
+                  ? "Sending…"
+                  : resendIn > 0
+                    ? `Send a new code in ${resendIn}s`
+                    : "Send a new code"}
+              </button>
+              <button
+                type="button"
+                onClick={changeEmail}
+                disabled={loading === "verify"}
+                className="min-h-11 px-2 text-sm font-medium text-primary underline"
+              >
+                Use a different email
+              </button>
+            </div>
+            {info && !error && (
+              <p role="status" className="text-sm text-success">
+                {info}
+              </p>
+            )}
+          </form>
         ) : (
           <>
             <button
               type="button"
               onClick={handleGoogle}
               disabled={loading !== null}
-              className="btn btn-secondary btn-lg mt-6 w-full"
+              className="btn btn-secondary btn-lg mt-6 min-h-11 w-full"
             >
               <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden>
                 <path
@@ -165,10 +336,14 @@ function LoginForm() {
               <div className="h-px flex-1 bg-border" />
             </div>
 
-            <form onSubmit={handleMagicLink} className="space-y-3">
+            <form onSubmit={handleSendCode} className="space-y-3">
               <input
                 type="email"
                 required
+                autoComplete="email"
+                inputMode="email"
+                enterKeyHint="send"
+                aria-label="University email"
                 placeholder="you@school.edu"
                 value={email}
                 onChange={(e) => {
@@ -178,19 +353,19 @@ function LoginForm() {
                   setError(null);
                 }}
                 onBlur={handleEmailBlur}
-                className="w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-sm text-ink placeholder:text-muted focus:border-primary focus:outline-none"
+                className="min-h-11 w-full rounded-lg border border-border bg-surface px-3.5 py-2.5 text-base text-ink sm:text-sm placeholder:text-muted focus:border-primary focus:outline-none"
               />
               {notAcademicHint && !rejection && (
                 <div className="rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
                   <p>{NOT_ACADEMIC_MESSAGE}</p>
                   <p className="mt-1 text-muted">
-                    Already have an account with this address? Send the link anyway — existing
+                    Already have an account with this address? Send the code anyway — existing
                     accounts still sign in.
                   </p>
                 </div>
               )}
-              <button type="submit" disabled={loading !== null} className="btn btn-primary btn-lg w-full">
-                {loading === "email" ? "Sending…" : "Send me a sign-in link"}
+              <button type="submit" disabled={loading !== null} className="btn btn-primary btn-lg min-h-11 w-full">
+                {loading === "email" ? "Sending…" : "Email me a sign-in code"}
               </button>
             </form>
           </>
@@ -217,10 +392,14 @@ function LoginForm() {
           </div>
         )}
 
-        {error && <p className="mt-4 text-sm text-danger">{error}</p>}
+        {error && (
+          <p id="login-error" role="alert" className="mt-4 text-sm text-danger">
+            {error}
+          </p>
+        )}
 
         <p className="mt-6 text-xs text-muted">
-          No password needed — we&apos;ll email you a link. Your plans on this
+          No password needed — we&apos;ll email you a code. Your plans on this
           device carry over automatically once you&apos;re signed in.
         </p>
       </div>
