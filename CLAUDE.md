@@ -942,6 +942,24 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - Setup: a student whose city isn't in the short list can now choose "Another city…" (it was preselected, so picking it did nothing).
 - Cancelling "New plan" no longer creates one. Compare colors only cost rows.
 
-**Found, not changed — needs Parker's call**: every account's first plan has the id `p_default`, and `plans.id` is the table's primary key, so for every account after the first the insert fails and that plan never reaches the account (reproduced locally against the real migrations). The same leftover blank plan is what opens first on a second device.
-
 **Local testing without Supabase**: PGlite running the real migrations behind a small REST stand-in, plus Playwright. Build with `--webpack` and `NEXT_FONT_GOOGLE_MOCKED_RESPONSES`.
+
+## Phase 33 — First plans save to the account (branch `fix/first-plan-sync`)
+
+**Bug**: every browser's first plan had the id `p_default`, and `plans.id` is unique across ALL accounts, so only one student's first plan could ever be saved (Dec 26, 2026: 11 accounts, 6 finished setup, 1 had a saved plan). App code only: no migration, no env var.
+
+**Rules now — keep them**
+- `p_default` is a local placeholder and is **never uploaded**. A first plan gets its own `uid()` in `setOnboardingDefaults`, in `mergeAccount` (rescues plans stuck from before), or just before its first save. The one server row that already has the id `p_default` stays as it is.
+- Never rename a plan that has an `ownerId`; never merge by id alone (`withRemotePlans`). A never-saved plan sharing an id with an incoming one moves to a new id, so both survive.
+- What needs saving = `plansToSave()`: the plan's `updated` differs from `savedUpdated`. Not object identity, which caused an endless save loop. Real edits must bump `updated`; `patchPlan`/`markSaved` must not.
+- `src/lib/supabase/planSync.ts` holds what to save (one request per plan, one run at a time, `23505` = adopt if the row is ours, else a new id, once). `AuthSync` only decides when.
+- `planData()` is the one list of saved plan fields; it now includes `useLivePrices` and `defaultTravelers`.
+
+**Parker's choices (Dec 27, 2026)**
+- *Second device*: an untouched first plan (blank, or only auto-filled from setup) is dropped if the account has real plans, and the latest own plan opens. Any trip, note, budget, rename or deleted weekend keeps it.
+- *Shared computer*: when a different account signs in, the previous account's plans and defaults move to `otherAccounts` in the same localStorage entry, unseen and never uploaded for anyone else, and come back when that account returns. Friends' plans added to Compare while signed out go to whoever signs in next. A future persist migration that reshapes plans must reshape `otherAccounts` too.
+- *Opened offline*: the account load retries on reconnect and every 30 s. Until it works the account menu says "Can't reach your account yet".
+
+**Known limits**: on a browser two accounts already shared before this shipped, an unsaved plan can't be traced to its owner if both have saved plans there; it goes to whoever signs in. Two devices with never-saved copies, where the empty one reconnects first, leave an extra empty plan. Plans in cleared browsers can't be recovered.
+
+**After release** (read-only): count `user_settings` rows with no `plans` row. It was 5, and drops only as those students reopen the site in the same browser. Don't create plans for them.

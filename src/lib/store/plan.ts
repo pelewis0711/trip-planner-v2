@@ -978,7 +978,9 @@ export const usePlanStore = create<PlanStoreState>()(
           const activeId = state.activeId;
           const active = state.plans[activeId];
           let refs: PlanRefs = state;
-          if (active && !active.home && !active.semester && semester) {
+          // a friend's plan that isn't set up yet is theirs to set up
+          const theirs = !!active?.ownerId && !!state.userId && active.ownerId !== state.userId;
+          if (active && !theirs && !active.home && !active.semester && semester) {
             const { slots, placements, deletedAutoSlots } = recomputeSlots(active, semester);
             const now = Date.now();
             const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: now };

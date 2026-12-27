@@ -255,6 +255,13 @@ describe("a friend's plan with the same id", () => {
     expect((await saved(B)).map((r) => trips(r.data))).toEqual([["vienna"]]);
   });
 
+  it("your setup answers never fill in a friend's plan that isn't set up", () => {
+    const blank = { ...friends(1), id: "x", home: "", collaboratorIds: [B] };
+    usePlanStore.setState({ plans: { x: blank }, activeId: "x", userId: B });
+    setUp();
+    expect(store().plans.x).toEqual(blank);
+  });
+
   it("comparing keeps yours open and editable", () => {
     oldBrowser();
     store().addSharedPlan(friends(1));
