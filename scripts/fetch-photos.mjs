@@ -10,6 +10,9 @@
 // downloaded file, and writes the manifest after every single trip so
 // interrupting mid-run loses at most the one in-flight trip.
 //
+// Trips with a Wikimedia Commons photo (src/data/commonsPhotos.json) are
+// skipped, so this never replaces one.
+//
 // Rate limiting: Unsplash's free "Demo" apps get 50 requests/hour. Each
 // trip costs 2 requests (a search + the required "trigger download" ping,
 // see below), so a full 212-trip run takes several hours across multiple
@@ -23,6 +26,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import sharp from "sharp";
+import { loadCommonsPhotos, needsUnsplashPhoto } from "./commons-photos.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
@@ -136,6 +140,7 @@ async function downloadResizeAndSave(photoUrl, destPath) {
 async function main() {
   const trips = loadTrips();
   const manifest = loadExistingManifest();
+  const commons = loadCommonsPhotos(root);
   if (!existsSync(PHOTOS_DIR)) mkdirSync(PHOTOS_DIR, { recursive: true });
 
   let fetched = 0;
@@ -146,7 +151,7 @@ async function main() {
     const destFile = path.join(PHOTOS_DIR, `${trip.id}.jpg`);
     const progress = `[${i + 1}/${trips.length}]`;
 
-    if (manifest[trip.id] && existsSync(destFile)) {
+    if (!needsUnsplashPhoto(trip.id, { unsplash: manifest, commons, fileExists: existsSync(destFile) })) {
       alreadyDone++;
       continue;
     }

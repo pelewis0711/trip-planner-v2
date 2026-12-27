@@ -6,14 +6,25 @@ export default function Footer() {
       <Link href="/privacy" className="underline-offset-2 hover:text-primary hover:underline">
         Privacy
       </Link>
-      <a
-        href="https://unsplash.com?utm_source=semesterly&utm_medium=referral"
-        target="_blank"
-        rel="noopener noreferrer"
-        className="underline-offset-2 hover:text-primary hover:underline"
-      >
-        Photos via Unsplash
-      </a>
+      <span>
+        <a
+          href="https://unsplash.com?utm_source=semesterly&utm_medium=referral"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline-offset-2 hover:text-primary hover:underline"
+        >
+          Photos via Unsplash
+        </a>{" "}
+        and{" "}
+        <a
+          href="https://commons.wikimedia.org/"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline-offset-2 hover:text-primary hover:underline"
+        >
+          Wikimedia Commons
+        </a>
+      </span>
     </footer>
   );
 }

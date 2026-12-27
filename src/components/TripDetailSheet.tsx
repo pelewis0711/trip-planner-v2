@@ -3,12 +3,13 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import type { Trip } from "@/data/trips";
-import { TRIP_PHOTOS } from "@/data/tripPhotos";
+import { getTripPhoto } from "@/lib/tripPhotos";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
 import { getSlotsForPlan } from "@/lib/calc/semester";
 import { formatMoney } from "@/lib/calc/currency";
 import { TYPE_LABEL, TIER_LABEL, tierOf, tripLength, bestMonths } from "@/lib/tripDisplay";
 import TripPhoto from "./TripPhoto";
+import PhotoCredit from "./PhotoCredit";
 import ActivityBrowser from "./activities/ActivityBrowser";
 import Dialog from "./ui/Dialog";
 import Stepper from "./ui/Stepper";
@@ -31,7 +32,7 @@ export default function TripDetailSheet({
   onClose: () => void;
 }) {
   const currency = usePlanStore((s) => s.defaultCurrency);
-  const photo = TRIP_PHOTOS[trip.id];
+  const photo = getTripPhoto(trip.id);
 
   const activePlan = useActivePlan();
   const addStop = usePlanStore((s) => s.addStop);
@@ -120,13 +121,7 @@ export default function TripDetailSheet({
       <div className="grid gap-4 sm:grid-cols-[2fr_3fr]">
         <div>
           <TripPhoto tripId={trip.id} name={trip.n} country={trip.c} ratio="aspect-[16/9] sm:aspect-[4/3]" className="w-full" priority />
-          {photo && (
-            <p className="mt-1 text-xs text-muted">
-              Photo:{" "}
-              <a href={photo.photographerUrl} target="_blank" rel="noopener noreferrer" className="link">{photo.photographer}</a>,{" "}
-              <a href={photo.unsplashUrl} target="_blank" rel="noopener noreferrer" className="link">Unsplash</a>
-            </p>
-          )}
+          {photo && <PhotoCredit photo={photo} />}
         </div>
         <div>
           <p className="text-ink">{trip.w}</p>
