@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "agent": "lead",
+  "permissions": {
+    "allow": [
+      "Bash(npx tsc --noEmit)",
+      "Bash(npx vitest run)",
+      "Bash(npx eslint .)",
+      "Bash(npm run build)",
+      "Bash(node scripts/agents/check-locks.mjs)",
+      "Bash(node scripts/agents/live-check.mjs)",
+      "Bash(node scripts/agents/release.mjs *)"
+    ],
+    "deny": [
+      "Read(./.env)",
+      "Read(./.env.local)",
+      "Read(./.env.test.local)",
+      "Read(~/.wherenext/**)",
+      "Bash(sudo *)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard.mjs\" || exit 2" }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "matcher": "^(code-guard|data-guard|click-through-tester)$",
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR}/.claude/hooks/record-verdict.mjs\"" }
+        ]
+      }
+    ]
+  }
+}
