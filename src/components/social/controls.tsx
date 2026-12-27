@@ -1,7 +1,7 @@
 "use client";
 
 // Small shared controls for the Phase 26 social screens, matching the
-// "WhereNext — Group planning" mockups: a switch, a chip, and a segmented row.
+// "WhereNext — Group planning" mockups: a switch and a segmented row.
 
 export function Switch({
   checked,
@@ -25,39 +25,14 @@ export function Switch({
       className="flex h-11 w-14 shrink-0 items-center justify-center disabled:opacity-50"
     >
       <span
-        className={`relative block h-7 w-[46px] rounded-full transition-colors ${checked ? "bg-primary" : "bg-[#8e887c]"}`}
+        className={`relative block h-7 w-[46px] rounded-full transition-colors ${checked ? "bg-primary" : "bg-muted/70"}`}
       >
         <span
-          className={`absolute top-[3px] h-[22px] w-[22px] rounded-full bg-white shadow transition-[left] ${
+          className={`absolute top-[3px] h-[22px] w-[22px] rounded-full bg-white transition-[left] ${
             checked ? "left-[21px]" : "left-[3px]"
           }`}
         />
       </span>
-    </button>
-  );
-}
-
-export function Chip({
-  selected,
-  onClick,
-  children,
-}: {
-  selected: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={`min-h-10 rounded-full border px-3.5 text-[13px] font-semibold transition-colors ${
-        selected
-          ? "border-primary bg-primary text-white"
-          : "border-[#d9d3c6] bg-surface text-primary hover:border-primary"
-      }`}
-    >
-      {children}
     </button>
   );
 }
@@ -83,8 +58,8 @@ export function Segmented<T extends string>({
             type="button"
             aria-pressed={on}
             onClick={() => onChange(o.value)}
-            className={`min-h-11 rounded-xl border px-1.5 text-[13px] leading-tight font-bold transition-colors ${
-              on ? "border-primary bg-primary text-white" : "border-[#d9d3c6] bg-surface text-primary hover:border-primary"
+            className={`min-h-11 rounded-lg border px-1.5 text-sm leading-tight font-medium transition-colors ${
+              on ? "border-primary bg-primary text-white" : "border-border-strong bg-surface text-ink hover:border-primary"
             }`}
           >
             {o.label}
@@ -95,9 +70,8 @@ export function Segmented<T extends string>({
   );
 }
 
-export const inputClass =
-  "h-[46px] w-full rounded-xl border border-border bg-[#fbfaf6] px-3.5 text-[15px] text-ink placeholder:text-muted focus:border-primary focus:outline-none";
+export const inputClass = "field w-full font-normal";
 
-export const labelClass = "text-xs font-semibold text-muted";
+export const labelClass = "text-sm font-medium text-ink";
 
 export const cardClass = "rounded-card border border-border bg-surface p-4";

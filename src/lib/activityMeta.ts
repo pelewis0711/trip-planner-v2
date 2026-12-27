@@ -14,20 +14,20 @@ import ACTIVITY_META from "@/data/activityMeta.json";
 // Order must match CATEGORIES in scripts/activity-tags.mjs (the compiled
 // file stores the index). A test checks the two lists agree.
 export const ACTIVITY_CATEGORIES = [
-  { key: "landmarks", label: "Landmarks & history", emoji: "🏛️" },
-  { key: "museums", label: "Museums & art", emoji: "🖼️" },
-  { key: "sacred", label: "Churches & sacred sites", emoji: "⛪" },
-  { key: "food", label: "Food & markets", emoji: "🍝" },
-  { key: "drink", label: "Wine, beer & drink", emoji: "🍷" },
-  { key: "nightlife", label: "Nightlife & shows", emoji: "🎶" },
-  { key: "nature", label: "Nature & hikes", emoji: "🥾" },
-  { key: "water", label: "Beaches & water", emoji: "🌊" },
-  { key: "adventure", label: "Adventure", emoji: "🪂" },
-  { key: "views", label: "Views", emoji: "🌄" },
-  { key: "walks", label: "Walks & tours", emoji: "🚶" },
-  { key: "daytrips", label: "Day trips", emoji: "🚆" },
-  { key: "classes", label: "Classes & experiences", emoji: "🧑‍🍳" },
-  { key: "shopping", label: "Shopping", emoji: "🛍️" },
+  { key: "landmarks", label: "Landmarks & history" },
+  { key: "museums", label: "Museums & art" },
+  { key: "sacred", label: "Churches & sacred sites" },
+  { key: "food", label: "Food & markets" },
+  { key: "drink", label: "Wine, beer & drink" },
+  { key: "nightlife", label: "Nightlife & shows" },
+  { key: "nature", label: "Nature & hikes" },
+  { key: "water", label: "Beaches & water" },
+  { key: "adventure", label: "Adventure" },
+  { key: "views", label: "Views" },
+  { key: "walks", label: "Walks & tours" },
+  { key: "daytrips", label: "Day trips" },
+  { key: "classes", label: "Classes & experiences" },
+  { key: "shopping", label: "Shopping" },
 ] as const;
 export type ActivityCategory = (typeof ACTIVITY_CATEGORIES)[number]["key"];
 

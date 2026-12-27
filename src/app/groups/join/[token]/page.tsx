@@ -25,8 +25,8 @@ export default function JoinGroupPage() {
     }
   }
   return (
-    <main className="mx-auto max-w-lg space-y-4 px-4 py-8">
-      <h1 className="font-heading text-3xl">You&apos;re invited</h1>
+    <div className="mx-auto max-w-lg space-y-4 px-4 py-8">
+      <h1 className="font-heading text-2xl font-semibold">You&apos;re invited</h1>
       <p>
         Join the group and its chats. You&apos;ll start as Going for its
         weekends and can change your answer any time.
@@ -46,6 +46,6 @@ export default function JoinGroupPage() {
       <Link href="/messages" className="btn btn-ghost btn-md">
         Back to messages
       </Link>
-    </main>
+    </div>
   );
 }

@@ -16,6 +16,9 @@ import { resizeChatPhoto } from "@/lib/social/messaging";
 import { uploadChatPhoto } from "@/lib/supabase/messaging";
 import { useAuthStore } from "@/lib/store/auth";
 import { groupsChanged } from "./useGroupData";
+const nice = (iso: string) =>
+  new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 export default function WeekendLodging({
   trip,
   onChange,
@@ -55,7 +58,7 @@ export default function WeekendLodging({
     const safe = safeListingUrl(url);
     if (!safe) {
       setError(
-        "Paste a full https:// listing link without a username or password.",
+        "Paste the full link to the listing, starting with https://",
       );
       return;
     }
@@ -112,31 +115,28 @@ export default function WeekendLodging({
   }
   return (
     <section className="space-y-4">
-      <h2 className="font-heading text-2xl">
+      <h2 className="font-heading text-lg font-semibold">
         Lodging for {n} {n === 1 ? "person" : "people"}
       </h2>
       <p className="text-sm text-muted">
-        Estimates use your room capacity. Bed-sharing and mixed-room preferences
-        still need checking with the property; no couples or genders are
-        inferred.
+        Estimates. Check bed-sharing and mixed rooms with the property.
       </p>
       {!n ? (
-        <p className={cardClass}>Choose Going to see lodging estimates.</p>
+        <p className={cardClass}>Choose Going to see estimates.</p>
       ) : !estimates.length ? (
         <p className={cardClass}>
-          Suggest a destination to see estimates and booking links.
+          Add a destination to see estimates and booking links.
         </p>
       ) : (
         estimates.map(({ s, city, first, last }, i) =>
           city ? (
             <section key={i} className="space-y-2">
-              <h3 className="font-bold">
-                {city.n} · {s.nights} nights · {first}–{last}
+              <h3 className="font-semibold">
+                {city.n}, {s.nights} night{s.nights === 1 ? "" : "s"}, {nice(first)} to {nice(last)}
               </h3>
               {last > trip.end_date && (
                 <p className="text-sm text-warning">
-                  These nights extend past your weekend dates. You can suggest a
-                  date or nights change.
+                  These nights run past the weekend&apos;s dates. Suggest a change to fix it.
                 </p>
               )}
               <div className="grid gap-3 sm:grid-cols-3">
@@ -150,23 +150,24 @@ export default function WeekendLodging({
                   s.nights,
                 ).map((l) => (
                   <article key={l.label} className={`${cardClass} space-y-2`}>
-                    <h4 className="font-bold">{l.label}</h4>
+                    <h4 className="font-semibold">{l.label}</h4>
                     <p className="text-xs text-muted">
-                      {l.units} {l.unitLabel}
+                      {l.units === 1 ? `1 ${l.unitLabel.replace(/^bedrooms/, "bedroom").replace(/^(bed|room)s$/, "$1")}` : `${l.units} ${l.unitLabel}`}
                     </p>
                     <p className="font-semibold">
-                      Estimate {formatMoney(l.perPerson, currency)} / person
+                      {formatMoney(l.perPerson, currency)} per person
                     </p>
                     <p className="text-sm">
-                      Estimate {formatMoney(l.total, currency)} total
+                      {formatMoney(l.total, currency)} for {n}
                     </p>
                     <a
                       href={l.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="btn btn-secondary btn-md"
+                      className="btn btn-secondary btn-sm"
+                      aria-label={`Browse ${l.label.toLowerCase()} stays in ${city.n}`}
                     >
-                      Browse stays ↗
+                      Browse
                     </a>
                   </article>
                 ))}
@@ -178,10 +179,9 @@ export default function WeekendLodging({
         )
       )}
       <section className={`${cardClass} space-y-3`}>
-        <h3 className="font-heading text-xl">Lodging shortlist</h3>
+        <h3 className="font-heading text-lg font-semibold">Shortlist</h3>
         <p className="text-sm text-muted">
-          Paste a listing to compare. Each person has one vote and can change
-          it. Prices are entered by members, per night for the whole listing.
+          Add places you like. Everyone gets one vote and can change it.
         </p>
         {trip.shortlist.map((l) => (
           <article
@@ -194,26 +194,26 @@ export default function WeekendLodging({
               ) : (
                 <span
                   aria-hidden="true"
-                  className="flex h-full items-center justify-center text-2xl"
+                  className="flex h-full items-center justify-center text-xs text-muted"
                 >
-                  ⌂
+                  No photo
                 </span>
               )}
             </div>
             <div className="min-w-0 flex-1">
               <a
-                className="break-words font-bold underline"
+                className="break-words font-semibold underline"
                 href={safeListingUrl(l.url) ?? undefined}
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                {l.title} ↗
+                {l.title}
               </a>
               <p className="text-xs text-muted">
                 {l.nightly_price
-                  ? `${l.currency} ${l.nightly_price} / night`
-                  : "Price not supplied"}{" "}
-                · {l.votes} votes
+                  ? `${l.currency} ${l.nightly_price} a night`
+                  : "No price added"}{" "}
+                · {l.votes} vote{l.votes === 1 ? "" : "s"}
               </p>
             </div>
             <button
@@ -222,12 +222,14 @@ export default function WeekendLodging({
               aria-pressed={l.my_vote}
               onClick={() => void vote(l.id)}
             >
-              {l.my_vote ? "Your vote" : "Vote"}
+              {l.my_vote ? "Voted" : "Vote"}
             </button>
           </article>
         ))}
+        <details className="disclosure">
+        <summary className="btn btn-secondary btn-md w-fit">Add a place</summary>
         <form
-          className="space-y-3"
+          className="mt-3 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
             void save();
@@ -257,7 +259,7 @@ export default function WeekendLodging({
           </label>
           <div className="grid grid-cols-2 gap-2">
             <label className="text-sm">
-              Nightly price (optional)
+              Price a night, whole place (optional)
               <input
                 type="number"
                 min="0.01"
@@ -282,7 +284,7 @@ export default function WeekendLodging({
             </label>
           </div>
           <label className="block text-sm">
-            Listing photo (optional)
+            Photo (optional)
             <input
               ref={photoInput}
               className="mt-2 block min-h-11 w-full"
@@ -292,13 +294,13 @@ export default function WeekendLodging({
             />
           </label>
           <p className="text-xs text-muted">
-            An attached photo is also shared in this weekend’s private chat.
-            Listings without a photo use a placeholder.
+            The photo also appears in this weekend’s chat.
           </p>
-          <button disabled={busy} className="btn btn-primary btn-md">
-            Add listing
+          <button disabled={busy} className="btn btn-secondary btn-md">
+            {busy ? "Adding…" : "Add to shortlist"}
           </button>
         </form>
+        </details>
         {error && (
           <p role="alert" className="text-danger">
             {error}

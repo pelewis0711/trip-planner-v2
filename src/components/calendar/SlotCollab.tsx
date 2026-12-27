@@ -1,5 +1,6 @@
 "use client";
 
+import Icon from "@/components/ui/Icon";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { fetchProfileEmails } from "@/lib/supabase/profiles";
@@ -96,10 +97,8 @@ export default function SlotCollab({
   };
 
   return (
-    <div className="mt-3 rounded-xl border border-border bg-surface-muted p-3.5">
-      <h5 className="mb-2 text-[10.5px] font-semibold tracking-wide text-muted uppercase">
-        👥 Votes &amp; comments
-      </h5>
+    <div className="mt-6 border-t border-border pt-4">
+      <h3 className="mb-2 text-sm font-semibold text-ink">Votes and comments</h3>
 
       <div className="flex flex-wrap gap-1.5">
         {EMOJI.map((e) => {
@@ -110,11 +109,13 @@ export default function SlotCollab({
               key={e}
               type="button"
               onClick={() => handleVote(e)}
-              className={`rounded-full border px-2.5 py-1 text-sm transition-colors ${
+              aria-pressed={mine}
+              aria-label={`Vote ${e}${n ? `, ${n} so far` : ""}`}
+              className={`min-h-9 rounded-full border px-3 text-sm pointer-coarse:min-h-11 ${
                 mine ? "border-primary bg-primary-soft" : "border-border bg-surface hover:border-primary/40"
               }`}
             >
-              {e} {n > 0 && <span className="text-[11px] text-muted">{n}</span>}
+              {e} {n > 0 && <span className="text-xs text-muted">{n}</span>}
             </button>
           );
         })}
@@ -122,9 +123,9 @@ export default function SlotCollab({
 
       <div className="mt-3 space-y-2">
         {comments.map((c) => (
-          <div key={c.id} className="flex items-start justify-between gap-2 text-[12px]">
+          <div key={c.id} className="flex items-start justify-between gap-2 text-sm">
             <div>
-              <span className="font-semibold text-ink">{emails.get(c.user_id) ?? "someone"}</span>{" "}
+              <span className="font-semibold text-ink">{emails.get(c.user_id) ?? "Someone"}</span>{" "}
               <span className="text-muted">{timeAgo(c.created_at)}</span>
               <div className="text-ink">{c.body}</div>
             </div>
@@ -135,7 +136,7 @@ export default function SlotCollab({
                 className="shrink-0 text-muted hover:text-danger"
                 aria-label="Delete comment"
               >
-                ✕
+                <Icon name="close" size={14} />
               </button>
             )}
           </div>
@@ -148,8 +149,9 @@ export default function SlotCollab({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handlePost()}
-          placeholder="Add a comment…"
-          className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2.5 py-1.5 text-[12px] text-ink placeholder:text-muted"
+          placeholder="Add a comment"
+          aria-label="Add a comment"
+          className="field field-sm min-w-0 flex-1"
         />
         <button type="button" onClick={handlePost} disabled={posting || !draft.trim()} className="btn btn-secondary btn-sm shrink-0">
           Post

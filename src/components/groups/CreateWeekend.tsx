@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { groupRpc } from "@/lib/supabase/groups";
@@ -54,7 +55,7 @@ export default function CreateWeekend({
         void save();
       }}
     >
-      <h2 className="font-heading text-xl">New weekend chat</h2>
+      <h2 className="font-heading text-lg font-semibold">Plan a weekend</h2>
       <label className="block text-sm">
         Weekend name
         <input
@@ -90,13 +91,14 @@ export default function CreateWeekend({
       </div>
       {groupId ? (
         <p className="text-sm text-muted">
-          Everyone in the group starts as Going and can change their answer.
+          Everyone in the group starts as Going.
         </p>
       ) : (
         <fieldset>
           <legend className="text-sm">
-            Friends to include ({selected.length}/9)
+            Friends ({selected.length} of 9)
           </legend>
+          {!friends.length && <p className="text-sm text-muted">To invite friends, start from Who&apos;s free in <Link href="/friends" className="link">Friends</Link>.</p>}
           {friends.map((f) => (
             <label key={f.id} className="flex min-h-11 items-center gap-3">
               <input
@@ -115,8 +117,7 @@ export default function CreateWeekend({
             </label>
           ))}
           <p className="text-xs text-muted">
-            This creates a standalone weekend chat. Everyone selected starts as
-            Going.
+            They start as Going and get a shared chat.
           </p>
         </fieldset>
       )}

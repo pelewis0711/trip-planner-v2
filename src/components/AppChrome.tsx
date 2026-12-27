@@ -6,14 +6,13 @@ import Header from "@/components/Header";
 import InstallPrompt from "@/components/InstallPrompt";
 import MobileTabBar from "@/components/MobileTabBar";
 import BrandIcon from "@/components/BrandIcon";
-import FoodFixNotice from "@/components/FoodFixNotice";
 import { useAuthStore } from "@/lib/store/auth";
 import { isPublicPath } from "@/lib/auth/gate";
 
 // Which chrome a page gets above its content.
 //
 // The full app chrome -- Header with its tabs and Home/Plan pickers, the
-// install and food-fix banners -- is for signed-in users. Since the sign-in
+// install banner -- is for signed-in users. Since the sign-in
 // gate (src/proxy.ts), a signed-out visitor only ever reaches the public pages,
 // and there that chrome is a dead end (every tab bounces to /welcome), so they
 // get just the logo and a way to sign in. /welcome brings its own layout.
@@ -37,7 +36,6 @@ export default function AppChrome() {
       <Header />
       <MobileTabBar />
       <InstallPrompt />
-      <FoodFixNotice />
     </>
   );
 }
@@ -50,7 +48,7 @@ function SlimHeader({ pathname }: { pathname: string }) {
 
   return (
     <header className="border-b border-border bg-surface/95">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6">
         <Link href="/welcome" className="flex shrink-0 items-center gap-2">
           <BrandIcon size={28} />
           <span className="font-heading text-xl leading-none font-semibold text-ink">WhereNext</span>

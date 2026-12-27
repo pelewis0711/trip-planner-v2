@@ -4,12 +4,16 @@ import { useState } from "react";
 import type { Plan } from "@/lib/store/plan";
 import { usePlanStore } from "@/lib/store/plan";
 import { planGrandTotals } from "@/lib/planTotals";
+import { makeCtx } from "@/lib/calc/context";
+import { blendedTotals } from "@/lib/calc/costs";
 import { exportPlanXlsx } from "@/lib/excel";
 import { useLivePriceStore } from "@/lib/store/livePrices";
 import { useLiveHotelPriceStore } from "@/lib/store/liveHotelPrices";
 import { formatMoney } from "@/lib/calc/currency";
 import SharePanel from "./SharePanel";
 import SemesterPanel from "./SemesterPanel";
+import Icon from "@/components/ui/Icon";
+import Menu, { type MenuItem } from "@/components/ui/Menu";
 
 export default function PlanCard({
   plan,
@@ -39,10 +43,11 @@ export default function PlanCard({
   const [renaming, setRenaming] = useState(false);
   const [nameInput, setNameInput] = useState(plan.name);
   const [buildingXlsx, setBuildingXlsx] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const [editingSemester, setEditingSemester] = useState(false);
+  const [panel, setPanel] = useState<"share" | "semester" | null>(null);
   const g = planGrandTotals(plan);
-  const overBudget = plan.budget !== null && g.total > plan.budget;
+  // Same rule as the Itinerary page: booked prices count in place of estimates.
+  const projected = blendedTotals(plan.placements, makeCtx(plan.home, plan.bag), plan.defaultTravelers ?? 1).blend;
+  const overBudget = plan.budget !== null && projected > plan.budget;
   const isOwner = !plan.ownerId || plan.ownerId === currentUserId;
   const isCollaboration = !plan.readOnly && plan.ownerId && plan.ownerId !== currentUserId;
   const livePrices = useLivePriceStore((s) => s.prices);
@@ -61,137 +66,106 @@ export default function PlanCard({
     }
   };
 
+  const menuItems: MenuItem[] = [
+    {
+      label: "Rename",
+      onSelect: () => {
+        setNameInput(plan.name);
+        setRenaming(true);
+      },
+    },
+    { label: "Duplicate", onSelect: onDuplicate },
+    ...(isOwner ? [{ label: "Semester dates", onSelect: () => setPanel("semester") }] : []),
+    { label: "Download Excel", onSelect: handleExportXlsx, disabled: buildingXlsx },
+    { label: "Download plan file", onSelect: onExport },
+    ...(isOwner ? [{ label: "Delete", onSelect: onDelete, danger: true }] : []),
+  ];
+
   return (
-    <div
-      className={`rounded-card border bg-surface p-4 shadow-sm ${isActive ? "border-primary shadow-[0_0_0_1px_rgba(46,74,59,0.3)]" : "border-border"}`}
-    >
+    <article className={`rounded-card border bg-surface p-4 ${isActive ? "border-primary" : "border-border"}`}>
       <div className="flex items-start justify-between gap-2">
         {renaming ? (
           <input
             type="text"
             autoFocus
+            aria-label="Plan name"
             value={nameInput}
             onChange={(e) => setNameInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                onRename(nameInput);
-                setRenaming(false);
-              }
+              if (e.key === "Enter") e.currentTarget.blur();
               if (e.key === "Escape") setRenaming(false);
             }}
             onBlur={() => {
               onRename(nameInput);
               setRenaming(false);
             }}
-            className="min-w-0 flex-1 rounded-md border border-primary bg-surface-muted px-2 py-1 text-base font-semibold text-ink"
+            className="field field-sm min-w-0 flex-1 font-semibold"
           />
         ) : (
-          <h4 className="flex min-w-0 items-center gap-2 font-heading text-base font-semibold text-ink">
-            <span className="truncate">{plan.name}</span>
-            {isActive && (
-              <span className="shrink-0 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-bold text-white">
-                EDITING
-              </span>
-            )}
-            {plan.readOnly && (
-              <span className="shrink-0 rounded-full bg-surface-muted px-1.5 py-0.5 text-[10px] font-bold text-muted">
-                VIEW ONLY
-              </span>
-            )}
-            {isCollaboration && (
-              <span className="shrink-0 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-700">
-                COLLAB
-              </span>
-            )}
-          </h4>
+          <h2 className="min-w-0 pt-1 font-heading text-base leading-snug font-semibold break-words text-ink">{plan.name}</h2>
+        )}
+        {!plan.readOnly && (
+          <Menu label={`More actions for ${plan.name}`} className="btn btn-quiet btn-icon -mt-0.5 -mr-1.5" items={menuItems}>
+            <Icon name="more" />
+          </Menu>
         )}
       </div>
 
-      {(plan.readOnly || isCollaboration) && plan.lastEditedBy && (
-        <div className="mt-0.5 text-[11px] text-muted">
-          Last edited by {plan.lastEditedBy}
-          {plan.lastEditedAt ? ` · ${new Date(plan.lastEditedAt).toLocaleDateString()}` : ""}
-        </div>
-      )}
-
-      <div className="mt-1 text-[11.5px] text-muted">
-        🏠 {plan.home} · {g.count} trip{g.count === 1 ? "" : "s"} · {g.stops} place
-        {g.stops === 1 ? "" : "s"} · {g.nights} night{g.nights === 1 ? "" : "s"} · updated{" "}
-        {new Date(plan.updated).toLocaleDateString()}
-      </div>
-
-      <div className="mt-2 text-xl font-extrabold text-accent">
+      <p className="text-sm text-muted">
+        {[
+          plan.home,
+          `${g.count} trip${g.count === 1 ? "" : "s"}`,
+          g.count > 0 && `${g.nights} night${g.nights === 1 ? "" : "s"}`,
+        ].filter(Boolean).join(" · ")}
+      </p>
+      <p className="mt-2 text-xl font-semibold text-ink tabular-nums">
         {money(g.total)}
         {plan.budget !== null && (
-          <span className={`ml-2 text-xs font-semibold ${overBudget ? "text-danger" : "text-success"}`}>
-            of {money(plan.budget)} budget
+          <span className={`ml-2 text-sm font-medium ${overBudget ? "text-danger" : "text-muted"}`}>
+            {money(Math.abs(plan.budget - projected))} {overBudget ? "over" : "under"} budget
           </span>
         )}
-      </div>
+      </p>
+      {(plan.readOnly || isCollaboration) && (
+        <p className="mt-1 text-xs text-muted">
+          {plan.readOnly ? "A friend's plan, view only" : "Shared with you to edit"}
+          {plan.lastEditedBy && `. Last edited by ${plan.lastEditedBy}`}
+          {plan.lastEditedBy && plan.lastEditedAt ? `, ${new Date(plan.lastEditedAt).toLocaleDateString()}` : ""}
+        </p>
+      )}
 
-      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         {plan.readOnly ? (
-          <button type="button" onClick={onRemoveShared} className="btn btn-danger btn-sm">
-            Remove from my plans
+          <button type="button" onClick={onRemoveShared} className="btn btn-danger btn-sm -ml-3">
+            Remove
           </button>
         ) : (
           <>
-            {!isActive && (
-              <button type="button" onClick={onOpen} className="btn btn-primary btn-sm">
+            {isActive ? (
+              <span className="inline-flex h-9 items-center gap-1.5 text-sm font-semibold text-primary">
+                <Icon name="check" /> Open now
+              </span>
+            ) : (
+              <button type="button" onClick={onOpen} className="btn btn-secondary btn-sm">
                 Open
               </button>
             )}
-            <button type="button" onClick={onDuplicate} className="btn btn-secondary btn-sm">
-              Duplicate
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setNameInput(plan.name);
-                setRenaming(true);
-              }}
-              className="btn btn-secondary btn-sm"
-            >
-              Rename
-            </button>
             {isOwner && (
-              <button type="button" onClick={() => setSharing((s) => !s)} className="btn btn-secondary btn-sm">
-                🔗 Share
-              </button>
-            )}
-            {isOwner && (
-              <button type="button" onClick={() => setEditingSemester((s) => !s)} className="btn btn-secondary btn-sm">
-                📅 Semester
-              </button>
-            )}
-            <button type="button" onClick={onExport} className="btn btn-secondary btn-sm">
-              Export .json
-            </button>
-            <button type="button" onClick={handleExportXlsx} disabled={buildingXlsx} className="btn btn-secondary btn-sm">
-              {buildingXlsx ? "Building…" : "📊 Excel"}
-            </button>
-            {isOwner && (
-              <button type="button" onClick={onDelete} className="btn btn-danger btn-sm">
-                Delete
+              <button type="button" onClick={() => setPanel("share")} className="btn btn-quiet btn-sm">
+                Share
               </button>
             )}
           </>
         )}
-        <label className="ml-auto flex items-center gap-1.5 text-[11.5px] text-muted">
-          <input
-            type="checkbox"
-            checked={isCompared}
-            onChange={onToggleCompare}
-            className="accent-primary"
-          />
-          compare
+        <label className="ml-auto flex min-h-9 items-center gap-2 text-sm text-ink">
+          <input type="checkbox" checked={isCompared} onChange={onToggleCompare} className="h-4 w-4 accent-primary" />
+          Compare
         </label>
       </div>
+      {buildingXlsx && <p role="status" className="mt-2 text-sm text-muted">Building the Excel file…</p>}
 
-      {sharing && !plan.readOnly && <SharePanel plan={plan} onClose={() => setSharing(false)} />}
-      {editingSemester && !plan.readOnly && (
-        <SemesterPanel plan={plan} onClose={() => setEditingSemester(false)} />
-      )}
-    </div>
+      {panel === "share" && <SharePanel plan={plan} onClose={() => setPanel(null)} />}
+      {panel === "semester" && <SemesterPanel plan={plan} onClose={() => setPanel(null)} />}
+    </article>
   );
 }

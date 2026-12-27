@@ -926,3 +926,22 @@ Verified: `tsc --noEmit` and eslint clean; vitest 369/371 (11 new step-4 tests, 
 
 **Verified**: `tsc` clean; `eslint` clean; Vitest 461/463 (all new tests pass; the 2 failures are the known date-dependent `launch-check.test.ts` ones, failing identically without this change); `next build` clean; local production server at phone width: code screen survives a reload with the countdown, a pasted spaced code auto-checks against Supabase and shows the plain "That code didn't work" message, "Use a different email" clears the wait. **Not verified here**: a real code arriving and signing in (needs the deploy + templates).
 
+## Phase 32 — UI/UX audit pass (branch `ui-audit`)
+
+Parker's brief: remove AI-looking clutter, keep all functionality, the green/cream identity and every calculation. No migration, no env var, no dependency. Calc engine, store actions, sync, RPCs and the auth gate untouched (store change: the dead `foodFixNoticeSeen` flag is gone).
+
+**Shared pieces — use these before writing new ones** (`src/components/ui/`): `Icon` (the one icon set; no emoji as icons), `PageHeader`, `Dialog` (every modal), `Menu` (every dropdown), `Stepper`, `Chip`, `PageSkeleton`/`ListSkeleton`. CSS in `globals.css`, inside `@layer components` so utilities win: `.page`, `.btn-*`, `.segmented`, `.field`, `.link`, `.popover`, `.disclosure`. One filled primary button per view. Colored text means status (over budget, warning, saved), never decoration.
+
+**Header** follows `HEADER_REDESIGN.md`: Overview, Trips, Calendar, Itinerary, Plans, More; `ContextSwitcher` (home city + plan), total, messages, `UserMenu` (sync status, profile, settings, sign out).
+
+**Behavior changes**
+- Calendar: "Add trip" on an empty weekend, then pick from the list (v1's tap-slot picker, lost in the port). Trip-first and drag still work.
+- Catalog search, filters, view and open trip, and Calendar's month view, live in the URL. Catalog shows 24 cards at a time.
+- `usePlanReady()` gates planning pages with a skeleton, so "set up first" no longer flashes at people who are set up.
+- Budget and booked prices are read in the display currency (`fromInput`/`toInput`). Before, typing 1000 with EUR selected stored $1000 and showed €920.
+- Setup: a student whose city isn't in the short list can now choose "Another city…" (it was preselected, so picking it did nothing).
+- Cancelling "New plan" no longer creates one. Compare colors only cost rows.
+
+**Found, not changed — needs Parker's call**: every account's first plan has the id `p_default`, and `plans.id` is the table's primary key, so for every account after the first the insert fails and that plan never reaches the account (reproduced locally against the real migrations). The same leftover blank plan is what opens first on a second device.
+
+**Local testing without Supabase**: PGlite running the real migrations behind a small REST stand-in, plus Playwright. Build with `--webpack` and `NEXT_FONT_GOOGLE_MOCKED_RESPONSES`.

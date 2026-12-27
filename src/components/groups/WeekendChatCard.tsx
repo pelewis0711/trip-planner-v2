@@ -21,17 +21,13 @@ export default function WeekendChatCard({ id }: { id: string }) {
     <aside className="my-4 space-y-3">
       <Link
         href={`/weekends/${id}`}
-        className="block rounded-card bg-primary-soft p-4"
+        className="block rounded-card border border-border bg-surface p-4 hover:border-primary"
       >
-        <span className="text-xs font-semibold uppercase tracking-wide">
-          Pinned weekend
-        </span>
-        <h2 className="font-heading text-xl">{trip.title}</h2>
+        <h2 className="font-heading text-lg font-semibold">{trip.title}</h2>
         <p className="text-sm">
           {weekendLabel(trip)} ·{" "}
-          {trip.members.filter((m) => m.status === "going").length} Going
+          {trip.members.filter((m) => m.status === "going").length} going
         </p>
-        <p className="mt-2 text-sm font-bold">Open plan, lodging and RSVPs →</p>
       </Link>
       <ProposalCards trip={trip} onChange={refresh} openOnly />
     </aside>

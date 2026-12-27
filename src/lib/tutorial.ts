@@ -1,42 +1,42 @@
 export const TUTORIAL_SECTIONS = [
   {
-    title: "Home",
+    title: "Overview",
     href: "/",
     tips: [
-      "Your semester at a glance: see your travel plan, budget and upcoming weekends here.",
-      "Use the Home and Plan pickers in the header to choose your base city and active plan. On a phone, open the menu for these and more pages.",
+      "Your semester at a glance: how many weekends are planned, what they cost, and trips close to home.",
+      "The city and plan button in the header changes your home city or switches plans. On a phone, it’s in the menu.",
     ],
   },
   {
-    title: "Trip Catalog",
+    title: "Trips",
     href: "/catalog",
     tips: [
       "Find destinations and things to do. Search for a city or activity, then narrow the results with filters.",
-      "Open a trip to see activities and estimated costs. Choose Add to weekend when you’re ready to put it on your calendar.",
+      "Open a trip to see activities and estimated costs. Choose a weekend at the bottom to put it on your calendar.",
     ],
   },
   {
     title: "Calendar",
     href: "/calendar",
     tips: [
-      "Your semester’s travel windows live here. Switch between the weekend list and month grid.",
-      "Choose an empty slot to add a trip. Open a planned trip to adjust cities, nights, activities and travelers.",
+      "Your semester’s travel windows live here. Switch between weekends and months.",
+      "Press Add trip on a free weekend, then pick from the list. Edit a planned weekend to adjust cities, nights, activities and travelers.",
     ],
   },
   {
-    title: "Itinerary & Totals",
+    title: "Itinerary",
     href: "/itinerary",
     tips: [
       "See your route and estimated spending in one place. On a phone, you’ll find this page in the menu.",
-      "Review travel and lodging links, record booked costs, and export your plan. Estimates help you plan; booking happens on the linked sites.",
+      "Use the links to book on other sites, then type what you paid beside each estimate.",
     ],
   },
   {
-    title: "Plans & Compare",
+    title: "Plans",
     href: "/plans",
     tips: [
       "Keep different versions of your semester and compare their costs side by side. Changes save automatically.",
-      "Create or duplicate a plan, give it a name, then select plans to compare. Each plan keeps its own dates and trips.",
+      "Tick Compare on two or more. Each plan’s menu has rename, duplicate, semester dates and downloads.",
     ],
   },
   {
@@ -44,7 +44,7 @@ export const TUTORIAL_SECTIONS = [
     href: "/friends",
     tips: [
       "Find your friends and manage requests. Who’s free shows overlapping time off that friends choose to share.",
-      "Pick a free weekend, then use Plan this weekend with them when friends are available. You can also message a friend from their card.",
+      "Pick a free weekend, then press Plan a weekend together when friends are available. You can also message a friend from their card.",
     ],
   },
   {
@@ -92,7 +92,7 @@ export const TUTORIAL_SECTIONS = [
     href: "/settings",
     tips: [
       "Update your host city, semester dates and currency here. These are defaults for new plans; existing plans keep their own settings.",
-      "Want another look around? Choose Replay tutorial here anytime. You’re ready to start planning!",
+      "Want another look around? Choose Replay the app tour here anytime. You’re ready to start planning!",
     ],
   },
 ] as const;

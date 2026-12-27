@@ -20,6 +20,8 @@ import TripEditForm from "@/components/groups/TripEditForm";
 import ProposalCards from "@/components/groups/ProposalCards";
 import WeekendLodging from "@/components/groups/WeekendLodging";
 import Avatar from "@/components/social/Avatar";
+import PageHeader from "@/components/ui/PageHeader";
+import { ListSkeleton } from "@/components/ui/PageSkeleton";
 import { cardClass } from "@/components/social/controls";
 export default function WeekendPage() {
   const { id } = useParams<{ id: string }>();
@@ -58,17 +60,17 @@ function Weekend({ id }: { id: string }) {
   }
   if (!loaded)
     return (
-      <p role="status" className="p-6">
-        Loading weekend…
-      </p>
+      <div className="mx-auto w-full max-w-3xl px-4 py-6">
+        <ListSkeleton />
+      </div>
     );
   if (!trip)
     return (
       <div className="p-6">
-        <Link href="/groups">← Groups and weekends</Link>
+        <Link href="/groups" className="link">Groups and weekends</Link>
         <p role="alert">
           {error ||
-            "Weekend unavailable. If someone in the chat is blocked, you can still leave through group settings."}
+            "This weekend isn't available. If someone in it is blocked, you can still leave from the group's page."}
         </p>
       </div>
     );
@@ -76,29 +78,17 @@ function Weekend({ id }: { id: string }) {
   const open = trip.proposals.filter((p) => p.status === "open");
   const conflicts = status === "going" ? tripConflicts(plan, trip) : [];
   return (
-    <main className="mx-auto max-w-3xl space-y-5 px-4 py-6">
-      <div className="flex flex-wrap gap-2">
-        <Link
-          href={`/messages/${trip.conversation_id}`}
-          className="btn btn-ghost btn-md"
-        >
-          ← Weekend chat
-        </Link>
-        {trip.group_id && (
-          <Link
-            href={`/groups/${trip.group_id}`}
-            className="btn btn-ghost btn-md"
-          >
-            Group settings
-          </Link>
-        )}
-      </div>
-      <h1 className="font-heading text-3xl">{trip.title}</h1>
-      <p className="text-muted">{weekendLabel(trip)}</p>
+    <div className="mx-auto w-full max-w-3xl space-y-5 px-4 py-6">
+      <PageHeader
+        title={trip.title}
+        meta={weekendLabel(trip)}
+        back={trip.group_id ? <Link href={`/groups/${trip.group_id}`} className="link">Group</Link> : <Link href="/groups" className="link">Groups and weekends</Link>}
+        actions={<Link href={`/messages/${trip.conversation_id}`} className="btn btn-secondary btn-md">Open chat</Link>}
+      />
       {!!open.length && (
         <a
           href="#suggestions"
-          className="block rounded-card border border-warning bg-warning/10 p-4 text-sm"
+          className="block rounded-lg border border-warning/50 bg-warning/10 px-4 py-3 text-sm font-medium underline underline-offset-4"
         >
           {open.length} suggested{" "}
           {open.length === 1 ? "edit needs" : "edits need"} your vote ·{" "}
@@ -112,26 +102,24 @@ function Weekend({ id }: { id: string }) {
       {!!conflicts.length && (
         <p
           role="status"
-          className="rounded-card border border-warning bg-warning/10 p-4 text-sm"
+          className="rounded-lg border border-warning/50 bg-warning/10 px-4 py-3 text-sm"
         >
-          This overlaps {conflicts.map((s) => s.label).join(", ")} in your
-          active plan. You can still go; your personal plan stays as you saved
-          it.
+          This overlaps {conflicts.map((s) => s.label).join(", ")}{" "}
+          in your plan. Going won&apos;t change your own plan.
         </p>
       )}
       <section className={`${cardClass} space-y-3`}>
-        <h2 className="font-heading text-xl">Are you going?</h2>
+        <h2 className="font-heading text-lg font-semibold">Are you going?</h2>
         <div
           role="group"
           aria-label="Your RSVP"
-          className="flex flex-wrap gap-2"
+          className="segmented"
         >
           {(["going", "maybe", "out"] as const).map((s) => (
             <button
               key={s}
               disabled={busy}
               aria-pressed={status === s}
-              className={`btn btn-md ${status === s ? "btn-primary" : "btn-secondary"}`}
               onClick={() => void rsvp(s)}
             >
               {s === "going" ? "Going" : s === "maybe" ? "Maybe" : "Not going"}
@@ -165,36 +153,36 @@ function Weekend({ id }: { id: string }) {
         ))}
       </section>
       <section className={`${cardClass} space-y-3`}>
-        <h2 className="font-heading text-xl">The plan</h2>
+        <h2 className="font-heading text-lg font-semibold">The plan</h2>
         {trip.stops.length ? (
           <ol className="list-inside list-decimal">
             {trip.stops.map((s, i) => (
               <li key={i}>
                 {TRIPS.find((t) => t.id === s.tripId)?.n ?? s.tripId} ·{" "}
-                {s.nights} nights
+                {s.nights} night{s.nights === 1 ? "" : "s"}
               </li>
             ))}
           </ol>
         ) : (
           <p className="text-sm text-muted">
-            No destinations yet. Suggest your first stop below.
+            No destination yet. Suggest one below.
           </p>
         )}
-        <p className="text-sm">
-          Up to {trip.max_per_room} people per room · Couples share a bed:{" "}
-          {trip.couples_share_bed ? "yes" : "no"} · Mixed-gender rooms:{" "}
-          {trip.mixed_rooms ? "OK" : "no"}
+        <p className="text-sm text-muted">
+          Up to {trip.max_per_room} per room. Couples{" "}
+          {trip.couples_share_bed ? "share a bed" : "have separate beds"}. Mixed-gender rooms{" "}
+          {trip.mixed_rooms ? "are fine" : "aren’t OK"}.
         </p>
         <button
           disabled={status !== "going"}
-          className="btn btn-primary btn-md"
+          className="btn btn-secondary btn-md"
           onClick={() => setEditing((v) => !v)}
         >
-          Suggest dates, stops or room setup
+          Suggest a change
         </button>
         {status !== "going" && (
           <p className="text-xs text-muted">
-            Choose Going to suggest changes and vote.
+            Choose Going to suggest changes or vote.
           </p>
         )}
       </section>
@@ -211,14 +199,10 @@ function Weekend({ id }: { id: string }) {
         <ProposalCards trip={trip} onChange={refresh} />
       </div>
       <WeekendLodging trip={trip} onChange={refresh} />
-      <section className={cardClass}>
-        <h2 className="font-heading text-xl">Split costs</h2>
-        <p className="text-sm text-muted">Coming soon in Phase 30.</p>
-      </section>
       {!trip.group_id && (
         <button
           disabled={busy}
-          className="btn btn-ghost btn-md text-danger"
+          className="btn btn-danger btn-md"
           onClick={async () => {
             if (!window.confirm("Leave this weekend and its chat?")) return;
             setBusy(true);
@@ -235,6 +219,6 @@ function Weekend({ id }: { id: string }) {
           Leave weekend
         </button>
       )}
-    </main>
+    </div>
   );
 }

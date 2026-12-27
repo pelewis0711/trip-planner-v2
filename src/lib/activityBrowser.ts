@@ -167,13 +167,12 @@ export function activityMatchesFor(t: Trip, text: string, descriptions: Activity
 }
 
 /** Categories present in this trip, in the standard order, with counts. */
-export function categoryCounts(items: BrowserItem[]): { key: ActivityCategory; label: string; emoji: string; count: number }[] {
+export function categoryCounts(items: BrowserItem[]): { key: ActivityCategory; label: string; count: number }[] {
   const counts = new Map<ActivityCategory, number>();
   for (const it of items) if (it.meta) counts.set(it.meta.category, (counts.get(it.meta.category) ?? 0) + 1);
   return ACTIVITY_CATEGORIES.filter((c) => counts.has(c.key)).map((c) => ({
     key: c.key,
     label: c.label,
-    emoji: c.emoji,
     count: counts.get(c.key)!,
   }));
 }
