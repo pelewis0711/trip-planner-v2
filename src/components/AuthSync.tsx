@@ -1,115 +1,18 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useRouter } from "next/navigation";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { useAuthStore } from "@/lib/store/auth";
-import { usePlanStore, type Plan } from "@/lib/store/plan";
+import { usePlanStore } from "@/lib/store/plan";
 import { useCustomHomesStore } from "@/lib/store/customHomes";
 import { resolveHome, isKnownCity } from "@/lib/resolveHome";
-import { fetchProfileEmails } from "@/lib/supabase/profiles";
-import { planToInsertRow, rowToPlan, savePlanData, type PlanRow } from "@/lib/supabase/sharing";
+import { createPlanSync } from "@/lib/supabase/planSync";
 import { fetchUserSettings, saveUserSettings, rowToOnboardingValues } from "@/lib/supabase/settings";
 
 import { freeWeekends } from "@/lib/social/friends";
 import { syncFreeWeekends } from "@/lib/supabase/friends";
-
-interface SyncResult {
-  succeeded: string[];
-  failed: string[];
-}
-
-/** Inserts brand-new plans (never synced -- no ownerId yet) and pushes
- * content edits for already-synced plans through update_plan_data (so
- * owner-or-collaborator RLS applies correctly and last_edited_by/at get
- * stamped). Patches each local plan with whatever sharing/edit metadata
- * comes back. Returns which plan ids made it and which didn't (offline,
- * etc.) so the caller can queue failures for a later retry. Shared by the
- * initial post-sign-in merge, the ongoing write-through sync, and the
- * offline-queue flush below. */
-async function syncPlansUp(supabase: SupabaseClient, userId: string, plans: Plan[]): Promise<SyncResult> {
-  const brandNew = plans.filter((p) => !p.ownerId);
-  const existing = plans.filter((p) => p.ownerId);
-  const succeeded: string[] = [];
-  const failed: string[] = [];
-
-  if (brandNew.length) {
-    const { data, error } = await supabase
-      .from("plans")
-      .insert(brandNew.map((p) => planToInsertRow(userId, p)))
-      .select();
-    if (error) {
-      console.error("Failed to create plan(s) in Supabase", error);
-      failed.push(...brandNew.map((p) => p.id));
-    } else if (data) {
-      const rows = data as PlanRow[];
-      const emails = await fetchProfileEmails(supabase, rows.map((r) => r.user_id));
-      const returnedIds = new Set<string>();
-      rows.forEach((row) => {
-        const p = rowToPlan(row, emails);
-        usePlanStore.getState().patchPlan(row.id, {
-          ownerId: p.ownerId,
-          shareViewToken: p.shareViewToken,
-          shareCollabToken: p.shareCollabToken,
-          collaboratorIds: p.collaboratorIds,
-        });
-        returnedIds.add(row.id);
-        succeeded.push(row.id);
-      });
-      brandNew.forEach((p) => {
-        if (!returnedIds.has(p.id)) failed.push(p.id);
-      });
-    }
-  }
-
-  await Promise.all(
-    existing.map(async (p) => {
-      const updated = await savePlanData(supabase, p.id, p.name, {
-        home: p.home,
-        bag: p.bag,
-        budget: p.budget,
-        placements: p.placements,
-        created: p.created,
-        updated: p.updated,
-        semester: p.semester,
-        slots: p.slots,
-        deletedAutoSlots: p.deletedAutoSlots,
-      });
-      if (updated) {
-        usePlanStore.getState().patchPlan(p.id, {
-          lastEditedBy: updated.lastEditedBy,
-          lastEditedAt: updated.lastEditedAt,
-        });
-        succeeded.push(p.id);
-      } else {
-        failed.push(p.id);
-      }
-    })
-  );
-
-  return { succeeded, failed };
-}
-
-/** Retries whatever's still queued in pendingSyncIds (edits made while
- * offline -- most commonly a booked actual typed in on a train). Plans that
- * got deleted locally before ever syncing just get dropped from the queue,
- * nothing to retry -- and so do read-only plans, which are never ours to
- * upload (mergeRemote used to queue them by mistake; this clears any left
- * stuck from before that fix). */
-async function flushPendingSync(supabase: SupabaseClient, userId: string) {
-  const ids = usePlanStore.getState().pendingSyncIds;
-  if (!ids.length) return;
-
-  const plans = usePlanStore.getState().plans;
-  const toRetry = ids.map((id) => plans[id]).filter((p): p is Plan => !!p && !p.readOnly);
-  const drop = ids.filter((id) => !plans[id] || plans[id].readOnly);
-  if (drop.length) usePlanStore.getState().clearPendingSync(drop);
-  if (!toRetry.length) return;
-
-  const { succeeded } = await syncPlansUp(supabase, userId, toRetry);
-  if (succeeded.length) usePlanStore.getState().clearPendingSync(succeeded);
-}
 
 /** Mounted once in the root layout. Tracks Supabase auth state, merges local
  * plans into the account on sign-in (both plans you own and ones you
@@ -118,20 +21,23 @@ async function flushPendingSync(supabase: SupabaseClient, userId: string) {
  * retries any edit that fails to sync while offline. */
 export default function AuthSync() {
   const setUser = useAuthStore((s) => s.setUser);
-  const mergedRef = useRef(false);
   const router = useRouter();
 
   useEffect(() => {
     const supabase = createClient();
     let cancelled = false;
+    let signedInAs: string | null = null;
+    let loadedFor: string | null = null;
+    let loading = false;
+    const sync = createPlanSync(supabase, (userId) => !cancelled && signedInAs === userId);
 
     // The plan store's localStorage hydration is asynchronous even though
     // localStorage itself is synchronous (Zustand's persist middleware
     // always resolves it as a microtask) -- so this effect can run BEFORE
-    // it completes. If mergeOnSignIn reads the store in that window,
+    // it completes. If loadAccount reads the store in that window,
     // plans[activeId] is still the unhydrated DEFAULT_PLAN, whose
     // `updated: 0` loses to literally any real remote timestamp in
-    // mergeRemote's comparison -- silently overwriting a just-made local
+    // the merge's comparison -- silently overwriting a just-made local
     // edit (e.g. a weekend deletion) with stale/incomplete account data
     // the moment the page reloads. Waiting for hydration removes the race
     // instead of trying to patch around its symptoms.
@@ -199,143 +105,87 @@ export default function AuthSync() {
       if (!row.onboarded_at && window.location.pathname !== "/onboarding") router.push("/onboarding");
     }
 
-    async function mergeOnSignIn(userId: string) {
-      const [owned, collaborated] = await Promise.all([
-        supabase.from("plans").select("*").eq("user_id", userId),
-        supabase.from("plans").select("*").contains("collaborator_ids", [userId]),
-      ]);
-      if (owned.error || collaborated.error) {
-        console.error("Failed to fetch plans from Supabase", owned.error ?? collaborated.error);
-        return;
+    /** Loads the account once per sign-in. If it can't be reached (the app was
+     * opened offline), the reconnect and 30 s triggers below try again. */
+    async function loadAccount() {
+      const userId = signedInAs;
+      if (!userId || loading || loadedFor === userId) return;
+      loading = true;
+      let ok = false;
+      try {
+        ok = await sync.load(userId);
+      } catch {
+        // already logged; retried below
       }
-
-      const rows = [...(owned.data ?? []), ...(collaborated.data ?? [])] as PlanRow[];
-      const emails = await fetchProfileEmails(
-        supabase,
-        rows.flatMap((r) => [r.user_id, r.last_edited_by, ...(r.collaborator_ids ?? [])].filter((x): x is string => !!x))
-      );
-      const remotePlans = rows.map((row) => rowToPlan(row, emails));
-      const remoteIds = new Set(remotePlans.map((p) => p.id));
-
-      const toUploadIds = usePlanStore.getState().mergeRemote(remotePlans);
-      usePlanStore.getState().setUserId(userId);
-
-      // mergeRemote keeps the local version whenever it's newer, which for
-      // plans that already exist remotely means the sharing metadata
-      // (ownerId, tokens, collaborators) from the server got dropped --
-      // patch it back in before pushing the newer content up.
-      toUploadIds.forEach((id) => {
-        if (!remoteIds.has(id)) return;
-        const remote = remotePlans.find((p) => p.id === id)!;
-        usePlanStore.getState().patchPlan(id, {
-          ownerId: remote.ownerId,
-          shareViewToken: remote.shareViewToken,
-          shareCollabToken: remote.shareCollabToken,
-          collaboratorIds: remote.collaboratorIds,
-        });
-      });
-
-      if (toUploadIds.length) {
-        const plans = usePlanStore.getState().plans;
-        const { failed } = await syncPlansUp(supabase, userId, toUploadIds.map((id) => plans[id]));
-        if (failed.length) usePlanStore.getState().markPendingSync(failed);
-      }
-
-      // pick up anything that was queued from a previous offline session
-      flushPendingSync(supabase, userId);
-
+      loading = false;
+      if (cancelled) return;
+      if (signedInAs !== userId) return void loadAccount();
+      useAuthStore.getState().setAccountUnreachable(!ok);
+      if (!ok) return;
+      loadedFor = userId;
       checkOnboarding(userId);
     }
 
-    supabase.auth.getSession().then(({ data }) => {
-      const user = data.session?.user ?? null;
+    function onUser(user: User | null) {
       setUser(user);
-      if (user && !mergedRef.current) {
-        mergedRef.current = true;
-        whenHydrated(() => mergeOnSignIn(user.id));
-      }
+      signedInAs = user?.id ?? null;
+      // a different account signed in without a sign-out in between (another
+      // tab): stop saving until its own plans have loaded
+      const store = usePlanStore.getState();
+      if (store.userId && store.userId !== signedInAs) store.setUserId(null);
+      if (user) whenHydrated(() => void loadAccount());
+    }
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (!cancelled) onUser(data.session?.user ?? null);
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
-      const user = session?.user ?? null;
-      setUser(user);
-      if (event === "SIGNED_IN" && user && !mergedRef.current) {
-        mergedRef.current = true;
-        whenHydrated(() => mergeOnSignIn(user.id));
-      }
+      onUser(session?.user ?? null);
       if (event === "SIGNED_OUT") {
-        mergedRef.current = false;
+        loadedFor = null;
         usePlanStore.getState().setUserId(null);
       }
     });
 
-    return () => {
-      cancelled = true;
-      sub.subscription.unsubscribe();
-    };
-  }, [setUser, router]);
-
-  // write-through: push plan changes to Postgres while signed in
-  useEffect(() => {
-    const supabase = createClient();
+    // write-through: push plan changes to Postgres while signed in. save()
+    // works out what's unsaved from the store itself, so edits to several plans
+    // inside the delay all go, and recording a save doesn't cause another.
     let timer: ReturnType<typeof setTimeout> | null = null;
-
     const unsubscribe = usePlanStore.subscribe((state, prevState) => {
       const userId = state.userId;
       if (!userId || state.plans === prevState.plans) return;
-
+      // only the owner's own deletions propagate -- a collaborator
+      // removing their local copy of a shared plan just drops it locally
+      // (leaving a collaboration isn't wired up yet, see CLAUDE.md)
+      if (prevState.userId === userId) {
+        for (const [id, p] of Object.entries(prevState.plans)) {
+          if (!state.plans[id] && p.ownerId === userId && !p.readOnly) sync.queueDelete(id);
+        }
+      }
       if (timer) clearTimeout(timer);
-      timer = setTimeout(async () => {
-        const prev = prevState.plans;
-        const next = state.plans;
-
-        const changed = Object.values(next).filter((p) => prev[p.id] !== p && !p.readOnly);
-        if (changed.length) {
-          const { succeeded, failed } = await syncPlansUp(supabase, userId, changed);
-          if (succeeded.length) usePlanStore.getState().clearPendingSync(succeeded);
-          // offline (or any other failure) -- queue for retry rather than
-          // silently dropping the edit; local data is already safe in
-          // localStorage either way
-          if (failed.length) usePlanStore.getState().markPendingSync(failed);
-        }
-
-        // only the owner's own deletions propagate -- a collaborator
-        // removing their local copy of a shared plan just drops it locally
-        // (leaving a collaboration isn't wired up yet, see CLAUDE.md)
-        const deletions = Object.keys(prev).filter((id) => !next[id] && prev[id].ownerId === userId);
-        if (deletions.length) {
-          const { error } = await supabase.from("plans").delete().in("id", deletions);
-          if (error) console.error("Failed to delete synced plan(s)", error);
-        }
-      }, 600);
+      timer = setTimeout(() => void sync.save(), 600);
     });
 
+    // retry on reconnect -- 'online' fires most of the time, but a periodic
+    // fallback covers the cases (common in installed PWAs) where it doesn't
+    const retry = () => {
+      if (!navigator.onLine || !signedInAs) return;
+      if (loadedFor === signedInAs) void sync.save();
+      else whenHydrated(() => void loadAccount());
+    };
+    window.addEventListener("online", retry);
+    const interval = setInterval(retry, 30_000);
+
     return () => {
+      cancelled = true;
+      sub.subscription.unsubscribe();
       unsubscribe();
       if (timer) clearTimeout(timer);
-    };
-  }, []);
-
-  // retry the offline queue on reconnect -- 'online' fires most of the
-  // time, but a periodic fallback covers the cases (common in installed
-  // PWAs) where it doesn't
-  useEffect(() => {
-    const supabase = createClient();
-
-    const tryFlush = () => {
-      const userId = usePlanStore.getState().userId;
-      if (userId && navigator.onLine) flushPendingSync(supabase, userId);
-    };
-
-    window.addEventListener("online", tryFlush);
-    const interval = setInterval(tryFlush, 30_000);
-    tryFlush();
-
-    return () => {
-      window.removeEventListener("online", tryFlush);
+      window.removeEventListener("online", retry);
       clearInterval(interval);
     };
-  }, []);
+  }, [setUser, router]);
 
   // Publish dates only, after hydration AND the signed-in plan merge.
   // Keep work serialized and derive each payload from the latest active plan.

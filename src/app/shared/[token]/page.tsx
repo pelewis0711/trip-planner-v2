@@ -66,13 +66,13 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
     }
     setJoining(true);
     const supabase = createClient();
+    await accountLoaded(user.id);
     const joined = await joinPlanAsCollaborator(supabase, token);
     setJoining(false);
     if (!joined) {
       alert("Couldn't join this plan. Try again in a moment.");
       return;
     }
-    usePlanStore.getState().setUserId(user.id);
     usePlanStore.getState().mergeRemote([joined]);
     usePlanStore.getState().switchPlan(joined.id);
     router.push("/itinerary");
@@ -135,6 +135,24 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
       </div>
     </div>
   );
+}
+
+/** Resolves once this account's own plans are in the store, so the joined plan
+ * lands among them. Gives up after 5 s; the plan is then picked up by the
+ * account load itself whenever that succeeds. */
+function accountLoaded(userId: string): Promise<void> {
+  if (usePlanStore.getState().userId === userId) return Promise.resolve();
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      unsubscribe();
+      resolve();
+    };
+    const timer = setTimeout(finish, 5000);
+    const unsubscribe = usePlanStore.subscribe((s) => {
+      if (s.userId === userId) finish();
+    });
+  });
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

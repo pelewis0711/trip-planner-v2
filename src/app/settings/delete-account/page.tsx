@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { DELETE_CONFIRM_WORD, LOCAL_STORAGE_KEYS } from "@/lib/social/accountDeletion";
+import { usePlanStore } from "@/lib/store/plan";
 import { cardClass, inputClass } from "@/components/social/controls";
 
 // Permanently delete your account. Spells out exactly what goes, asks for the
@@ -45,6 +46,8 @@ export default function DeleteAccountPage() {
         /* storage unavailable: nothing to clear */
       }
     }
+    // The open page still holds the plans and would write them straight back.
+    usePlanStore.getState().forgetAccount();
     await createClient().auth.signOut().catch(() => {});
     window.location.assign("/welcome");
   }
