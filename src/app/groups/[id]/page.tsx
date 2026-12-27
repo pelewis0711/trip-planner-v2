@@ -11,6 +11,10 @@ import { VOTE_WINDOWS, type Group, type VoteWindow } from "@/lib/social/groups";
 import { useGroupData, groupsChanged } from "@/components/groups/useGroupData";
 import CreateWeekend from "@/components/groups/CreateWeekend";
 import Avatar from "@/components/social/Avatar";
+import Icon from "@/components/ui/Icon";
+import Menu from "@/components/ui/Menu";
+import PageHeader from "@/components/ui/PageHeader";
+import { ListSkeleton } from "@/components/ui/PageSkeleton";
 import { cardClass, inputClass } from "@/components/social/controls";
 export default function GroupPage() {
   const { id } = useParams<{ id: string }>();
@@ -81,107 +85,103 @@ function GroupScreen({ id }: { id: string }) {
   }
   if (!loaded)
     return (
-      <p className="p-6" role="status">
-        Loading group…
-      </p>
+      <div className="mx-auto w-full max-w-2xl px-4 py-6">
+        <ListSkeleton />
+      </div>
     );
   if (!group)
     return (
       <div className="p-6">
-        <Link href="/groups">← Groups</Link>
-        <p role="alert">{error || "Group unavailable."}</p>
+        <Link href="/groups" className="link">Groups</Link>
+        <p role="alert">{error || "This group isn't available."}</p>
       </div>
     );
   const admin =
     group.members.find((m) => m.user_id === userId)?.role === "admin";
   return (
-    <main className="mx-auto max-w-2xl space-y-4 px-4 py-6">
-      <Link href="/groups" className="btn btn-ghost btn-md">
-        ← Groups
-      </Link>
-      <h1 className="font-heading text-3xl">{group.name}</h1>
-      {admin && (
-        <GroupPreferences
-          key={`${group.name}:${group.vote_window}`}
-          group={group}
-          busy={busy}
-          save={(name, window) =>
-            action("update_group", {
-              p_group: id,
-              p_name: name,
-              p_window: window,
-            })
-          }
-        />
-      )}
+    <div className="mx-auto w-full max-w-2xl space-y-4 px-4 py-6">
+      <PageHeader title={group.name} back={<Link href="/groups" className="link">Groups</Link>} />
       {failure && (
         <p role="alert" className="text-danger">
           {failure}
         </p>
       )}
+      <section className={`${cardClass} space-y-3`}>
+        <h2 className="font-heading text-lg font-semibold">Chats</h2>
+        {group.chats.map((c) => (
+          <Link
+            key={c.id}
+            href={`/messages/${c.id}`}
+            className="flex min-h-11 items-center border-b border-border font-medium last:border-b-0 hover:text-primary hover:underline"
+          >
+            {c.title}
+          </Link>
+        ))}
+        <button
+          className="btn btn-secondary btn-md"
+          onClick={() => setWeekend((v) => !v)}
+        >
+          Plan a weekend
+        </button>
+      </section>
+      {weekend && (
+        <CreateWeekend groupId={id} onCancel={() => setWeekend(false)} />
+      )}
       <section className={cardClass}>
-        <h2 className="font-heading text-xl">
-          Members ({group.members.length}/10)
+        <h2 className="font-heading text-lg font-semibold">
+          Members <span className="font-sans text-sm font-normal text-muted">{group.members.length} of 10</span>
         </h2>
         {group.members.map((m) => (
           <div
             key={m.user_id}
-            className="flex flex-wrap items-center gap-3 py-3"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5"
           >
             <Avatar
               path={m.profile?.avatar_path}
               name={m.profile?.display_name ?? "Private profile"}
               size={40}
             />
-            <div className="flex-1">
+            <div className="min-w-0 flex-1">
               <p className="font-semibold">
                 {m.profile?.display_name ?? "Private profile"}
                 {m.user_id === userId ? " (you)" : ""}
               </p>
-              <p className="text-xs text-muted">{m.role}</p>
+              {m.role === "admin" && <p className="text-xs text-muted">Admin</p>}
             </div>
             {admin && m.user_id !== userId && (
-              <>
-                <button
-                  disabled={busy}
-                  className="btn btn-ghost btn-md"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        "Remove this person from the group and its chats?",
-                      )
-                    )
-                      void action("group_member_action", {
-                        p_group: id,
-                        p_user: m.user_id,
-                        p_action: "remove",
-                      });
-                  }}
-                >
-                  Remove
-                </button>
-                {m.role !== "admin" && (
-                  <button
-                    disabled={busy}
-                    className="btn btn-secondary btn-md"
-                    onClick={() =>
-                      void action("group_member_action", {
-                        p_group: id,
-                        p_user: m.user_id,
-                        p_action: "promote",
-                      })
-                    }
-                  >
-                    Make admin
-                  </button>
-                )}
-              </>
+              <Menu
+                label={`Options for ${m.profile?.display_name ?? "this person"}`}
+                className="btn btn-quiet btn-icon"
+                items={[
+                  ...(m.role === "admin"
+                    ? []
+                    : [
+                        {
+                          label: "Make admin",
+                          disabled: busy,
+                          onSelect: () =>
+                            void action("group_member_action", { p_group: id, p_user: m.user_id, p_action: "promote" }),
+                        },
+                      ]),
+                  {
+                    label: "Remove from group",
+                    danger: true,
+                    disabled: busy,
+                    onSelect: () => {
+                      if (window.confirm("Remove this person from the group and its chats?"))
+                        void action("group_member_action", { p_group: id, p_user: m.user_id, p_action: "remove" });
+                    },
+                  },
+                ]}
+              >
+                <Icon name="more" />
+              </Menu>
             )}
           </div>
         ))}
       </section>
       <section className={cardClass}>
-        <h2 className="font-heading text-xl">Add friends</h2>
+        <h2 className="font-heading text-lg font-semibold">Add friends</h2>
         {friends
           .filter((f) => !group.members.some((m) => m.user_id === f.id))
           .map((f) => (
@@ -201,15 +201,14 @@ function GroupScreen({ id }: { id: string }) {
               </button>
             </div>
           ))}
-        <Link href="/people" className="btn btn-ghost btn-md">
-          Find more friends
+        <Link href="/people" className="btn btn-ghost btn-md -ml-4">
+          Find people
         </Link>
       </section>
       <section className={`${cardClass} space-y-3`}>
-        <h2 className="font-heading text-xl">Invite link</h2>
+        <h2 className="font-heading text-lg font-semibold">Invite link</h2>
         <p className="text-sm text-muted">
-          Anyone signed in with this link can join for seven days, subject to
-          blocks and the 10-person limit. Reset invalidates the previous link.
+          Works for seven days. Resetting it turns off the old link.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -217,13 +216,13 @@ function GroupScreen({ id }: { id: string }) {
             className="btn btn-secondary btn-md"
             onClick={() => void link(false)}
           >
-            Get invite link
+            Get link
           </button>
           <button
             disabled={busy}
             className="btn btn-ghost btn-md"
             onClick={() => {
-              if (window.confirm("Invalidate the previous invite link?"))
+              if (window.confirm("Turn off the old invite link and make a new one?"))
                 void link(true);
             }}
           >
@@ -240,13 +239,13 @@ function GroupScreen({ id }: { id: string }) {
               onFocus={(e) => e.target.select()}
             />
             <button
-              className="btn btn-primary btn-md"
+              className="btn btn-secondary btn-md"
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(invite);
                   setNotice("Link copied.");
                 } catch {
-                  setNotice("Select and copy the link above.");
+                  setNotice("Couldn't copy. Select the link and copy it yourself.");
                 }
               }}
             >
@@ -260,31 +259,24 @@ function GroupScreen({ id }: { id: string }) {
           </p>
         )}
       </section>
-      <section className={`${cardClass} space-y-3`}>
-        <h2 className="font-heading text-xl">Chats in this group</h2>
-        {group.chats.map((c) => (
-          <Link
-            key={c.id}
-            href={`/messages/${c.id}`}
-            className="btn btn-secondary btn-md flex"
-          >
-            {c.title} →
-          </Link>
-        ))}
-        <button
-          className="btn btn-primary btn-md"
-          onClick={() => setWeekend((v) => !v)}
-        >
-          ＋ New weekend chat
-        </button>
-      </section>
-      {weekend && (
-        <CreateWeekend groupId={id} onCancel={() => setWeekend(false)} />
+      {admin && (
+        <GroupPreferences
+          key={`${group.name}:${group.vote_window}`}
+          group={group}
+          busy={busy}
+          save={(name, window) =>
+            action("update_group", {
+              p_group: id,
+              p_name: name,
+              p_window: window,
+            })
+          }
+        />
       )}
       <div className="flex flex-wrap gap-2">
         <button
           disabled={busy}
-          className="btn btn-secondary btn-md"
+          className="btn btn-quiet btn-md"
           onClick={() =>
             void action("mute_group", { p_group: id, p_muted: !group.muted })
           }
@@ -293,10 +285,10 @@ function GroupScreen({ id }: { id: string }) {
         </button>
         <button
           disabled={busy}
-          className="btn btn-ghost btn-md text-danger"
+          className="btn btn-danger btn-md"
           onClick={async () => {
             if (
-              window.confirm("Leave this group and all of its chats?") &&
+              window.confirm("Leave this group and all of its chats? If you're the only admin, the longest-standing member becomes admin.") &&
               (await action("group_member_action", {
                 p_group: id,
                 p_user: userId,
@@ -309,10 +301,7 @@ function GroupScreen({ id }: { id: string }) {
           Leave group
         </button>
       </div>
-      <p className="text-xs text-muted">
-        If the last admin leaves, the longest-standing member becomes admin.
-      </p>
-    </main>
+    </div>
   );
 }
 function GroupPreferences({
@@ -349,7 +338,7 @@ function GroupPreferences({
         />
       </label>
       <label className="block text-sm">
-        Votes stay open for
+        Voting time for suggested changes
         <select
           className={inputClass}
           value={window}
@@ -363,14 +352,13 @@ function GroupPreferences({
         </select>
       </label>
       <p className="text-xs text-muted">
-        The timer applies to new suggestions. Existing timers keep their
-        deadline.
+        Applies to new suggestions only.
       </p>
       <button
         disabled={busy || !name.trim()}
-        className="btn btn-primary btn-md"
+        className="btn btn-secondary btn-md"
       >
-        Save group settings
+        Save
       </button>
       {saved && <p role="status">Saved.</p>}
     </form>

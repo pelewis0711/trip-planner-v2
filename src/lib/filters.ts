@@ -101,7 +101,7 @@ export function buildFilterGroups(trips: Trip[] = TRIPS): FilterGroup[] {
         { val: "feb", label: "Early · Feb" },
         { val: "mar", label: "Mid · Mar" },
         { val: "apr", label: "Late · Apr" },
-        { val: "may", label: "May / post-finals" },
+        { val: "may", label: "May, after finals" },
       ],
     },
     {
@@ -117,11 +117,11 @@ export function buildFilterGroups(trips: Trip[] = TRIPS): FilterGroup[] {
       key: "wx",
       label: "Weather",
       opts: [
-        { val: "Warm", label: "☀ Warm" },
-        { val: "Mild", label: "🌤 Mild" },
-        { val: "Cool", label: "🍃 Cool" },
-        { val: "Cold", label: "❄ Cold" },
-        { val: "Rainy", label: "🌧 Rainy" },
+        { val: "Warm", label: "Warm" },
+        { val: "Mild", label: "Mild" },
+        { val: "Cool", label: "Cool" },
+        { val: "Cold", label: "Cold" },
+        { val: "Rainy", label: "Rainy" },
       ],
     },
     {
@@ -170,4 +170,24 @@ export function activeFilterCount(filters: FilterState, query: string): number {
   return (
     Object.values(filters).reduce((n, s) => n + s.size, 0) + (query ? 1 : 0)
   );
+}
+
+// The catalog keeps its filters in the page address (?region=Italy&cost=b), so
+// a refresh, the Back button or a pasted link shows the same results.
+const FILTER_KEYS = Object.keys(emptyFilters()) as FilterKey[];
+
+export function filtersToParams(filters: FilterState): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const key of FILTER_KEYS) for (const v of filters[key]) params.append(key, v);
+  return params;
+}
+
+/** Reads filters back, ignoring any value that isn't a real option. */
+export function filtersFromParams(params: Pick<URLSearchParams, "getAll">, groups: FilterGroup[]): FilterState {
+  const filters = emptyFilters();
+  for (const g of groups) {
+    const known = new Set(g.opts.map((o) => o.val));
+    for (const v of params.getAll(g.key)) if (known.has(v)) filters[g.key].add(v);
+  }
+  return filters;
 }

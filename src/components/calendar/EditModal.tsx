@@ -12,7 +12,12 @@ import SlotCollab from "./SlotCollab";
 import { formatMoney } from "@/lib/calc/currency";
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import ActivityBrowser from "@/components/activities/ActivityBrowser";
+import Dialog from "@/components/ui/Dialog";
+import Icon from "@/components/ui/Icon";
+import Stepper from "@/components/ui/Stepper";
 
+/** Everything about one planned weekend. The caller only renders this while
+ * the slot has at least one stop. */
 export default function EditModal({
   slot,
   ctx,
@@ -37,325 +42,209 @@ export default function EditModal({
   const currency = usePlanStore((s) => s.defaultCurrency);
 
   const stops = placements[slot.id]?.stops ?? [];
+  if (!stops.length) return null;
+  const multi = stops.length > 1;
   const travelers = travelersFor(placements[slot.id], plan.defaultTravelers ?? 1);
-  const costs = stops.length ? slotCosts(slot.id, stops, ctx, travelers) : null;
-  const sd = stops.length ? stopDates(slot, stops, year) : [];
+  const costs = slotCosts(slot.id, stops, ctx, travelers);
+  const sd = stopDates(slot, stops, year);
+  const names = stops.map((st) => ctx.tripOf(st.tripId)?.n ?? "?").join(" → ");
 
-  if (!stops.length) {
-    onClose();
-    return null;
-  }
+  // Party size is per weekend, not per city.
+  const travelersStepper = (
+    <Stepper label="Travelers" value={travelers} min={1} max={20} onChange={(n) => setTravelersFor(slot.id, n)} />
+  );
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto bg-ink/50 px-4 py-10"
-      onClick={onClose}
+    <Dialog
+      title={names}
+      subtitle={`${slot.label}, ${slot.date}`}
+      onClose={onClose}
+      size="lg"
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-sm">
+          <dl className="flex flex-wrap gap-x-5 gap-y-1 text-muted">
+            {(
+              [
+                ["Travel", costs.travel],
+                ["Lodging", costs.lodg],
+                ["Food", costs.food],
+                ["Activities", costs.act],
+              ] as const
+            ).map(([label, v]) => (
+              <div key={label} className="flex gap-1.5">
+                <dt>{label}</dt>
+                <dd className="text-ink tabular-nums">{formatMoney(v, currency)}</dd>
+              </div>
+            ))}
+          </dl>
+          <p aria-live="polite" className="ml-auto text-right font-semibold text-ink tabular-nums">
+            {formatMoney(costs.total, currency)} per person
+            {travelers > 1 && <span className="font-normal text-muted">, {formatMoney(costs.total * travelers, currency)} for {travelers}</span>}
+          </p>
+        </div>
+      }
     >
-      <div
-        className="w-full max-w-2xl rounded-card border border-border bg-surface p-5 shadow-lg"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="font-heading text-lg font-semibold text-ink">{slot.label}</h2>
-            <p className="text-xs text-muted">{slot.date}</p>
-          </div>
-          <button type="button" onClick={onClose} className="btn btn-secondary btn-sm">
-            Close
-          </button>
-        </div>
+      {multi && travelersStepper}
 
-        <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-1.5 text-xs">
-          <span className="text-muted">👥 Travelers</span>
-          <button
-            type="button"
-            onClick={() => setTravelersFor(slot.id, Math.max(1, travelers - 1))}
-            className="btn btn-secondary px-2 py-0.5 font-bold text-ink"
-          >
-            −
-          </button>
-          <span className="w-6 text-center font-bold text-primary">{travelers}</span>
-          <button
-            type="button"
-            onClick={() => setTravelersFor(slot.id, Math.min(20, travelers + 1))}
-            className="btn btn-secondary px-2 py-0.5 font-bold text-ink"
-          >
-            +
-          </button>
-          <span className="text-muted">for this whole slot (all stops share the group)</span>
-        </div>
-
-        <div className="mt-4 space-y-4">
-          {stops.map((st, i) => {
-            const t = ctx.tripOf(st.tripId);
-            if (!t) return null;
-            const lTiers = lodgingTiers(t.ci, travelers);
-            const fTiers = foodTiers(t.ci);
-            const days = daysOf(st.nights);
-            const range = tripPriceRange(t, ctx);
-            const current = stopCurrentEstimate(t, st, ctx, travelers);
-
-            return (
-              <div key={i} className="rounded-card border border-border bg-surface-muted p-3.5">
-                <div className="flex items-center gap-2">
-                  {stops.length > 1 && (
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-white">
-                      {i + 1}
-                    </span>
-                  )}
-                  <span className="flex-1 text-sm font-semibold text-ink">
-                    {t.n} <span className="font-normal text-muted">· {t.c}</span>
-                  </span>
-                  <div className="flex shrink-0 gap-1">
-                    <button
-                      type="button"
-                      disabled={i === 0}
-                      onClick={() => moveStop(slot.id, i, i - 1)}
-                      className="btn btn-secondary px-1.5 py-0.5 text-xs text-muted"
-                    >
-                      ↑
-                    </button>
-                    <button
-                      type="button"
-                      disabled={i === stops.length - 1}
-                      onClick={() => moveStop(slot.id, i, i + 1)}
-                      className="btn btn-secondary px-1.5 py-0.5 text-xs text-muted"
-                    >
-                      ↓
-                    </button>
-                    <button type="button" onClick={() => removeStop(slot.id, i)} className="btn btn-danger px-2 py-0.5 text-xs font-bold">
-                      Remove
-                    </button>
-                  </div>
-                </div>
-
-                <div className="mt-1.5 text-[11.5px]">
-                  <span className="text-muted">Range </span>
-                  <span className="font-semibold text-ink">
-                    {formatMoney(range.floor, currency)}–{formatMoney(range.ceiling, currency)}
-                  </span>
-                  <br />
-                  <span className="text-muted">Current </span>
-                  <span className="font-semibold text-accent">
-                    {formatMoney(current, currency)}
-                    {travelers > 1 && (
-                      <span className="font-normal text-muted"> ({formatMoney(current * travelers, currency)} for {travelers})</span>
-                    )}
-                  </span>
-                </div>
-
-                <div className="mt-3 flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs">
-                  <span className="text-muted">Nights</span>
-                  <button
-                    type="button"
-                    onClick={() => updateStop(slot.id, i, { nights: Math.max(0, st.nights - 1) })}
-                    className="btn btn-secondary px-2 py-0.5 font-bold text-ink"
-                  >
-                    −
-                  </button>
-                  <span className="w-6 text-center font-bold text-primary">{st.nights}</span>
-                  <button
-                    type="button"
-                    onClick={() => updateStop(slot.id, i, { nights: Math.min(14, st.nights + 1) })}
-                    className="btn btn-secondary px-2 py-0.5 font-bold text-ink"
-                  >
-                    +
-                  </button>
-                  <span className="text-muted">
-                    {st.nights === 0 ? "day trip" : `${days} day${days > 1 ? "s" : ""} of food`}
-                  </span>
-                </div>
-
-                {st.nights > 0 && (
+      {stops.map((st, i) => {
+        const t = ctx.tripOf(st.tripId);
+        if (!t) return null;
+        const days = daysOf(st.nights);
+        const range = tripPriceRange(t, ctx);
+        return (
+          <section key={i} aria-label={t.n} className={multi ? "mt-4 space-y-4 border-t border-border pt-4" : "space-y-4"}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <div className="min-w-0 flex-1">
+                {multi && <h3 className="font-heading text-base font-semibold text-ink">{i + 1}. {t.n}</h3>}
+                <p className="text-sm text-muted">
+                  {multi && <>{formatMoney(stopCurrentEstimate(t, st, ctx, travelers), currency)} now, </>}
+                  {formatMoney(range.floor, currency)}–{formatMoney(range.ceiling, currency)} depending on activities
+                </p>
+              </div>
+              <div className="flex items-center">
+                {multi && (
                   <>
-                    <TierGroup
-                      label="🛏️ Lodging (per person)"
-                      tiers={lTiers}
-                      perNight
-                      nights={st.nights}
-                      travelers={travelers}
-                      value={st.l}
-                      onChange={(idx) => updateStop(slot.id, i, { l: idx })}
-                      currency={currency}
-                    />
-                    <div className="mt-1">
-                      {st.l === 2 || st.l === 3 ? (
-                        <LiveHotelPrice
-                          city={t.n}
-                          checkIn={sd[i] ? iso(sd[i].in) : null}
-                          checkOut={sd[i] ? iso(sd[i].out) : null}
-                          guests={travelers}
-                          tier={st.l === 2 ? "private" : "boutique"}
-                        />
-                      ) : (
-                        <span className="text-[10.5px] text-muted">
-                          estimate only — no free live-price API for hostels/Airbnb
-                        </span>
-                      )}
-                    </div>
+                    <button type="button" disabled={i === 0} onClick={() => moveStop(slot.id, i, i - 1)} className="btn btn-quiet btn-icon" aria-label={`Move ${t.n} earlier`}>
+                      <Icon name="up" />
+                    </button>
+                    <button type="button" disabled={i === stops.length - 1} onClick={() => moveStop(slot.id, i, i + 1)} className="btn btn-quiet btn-icon" aria-label={`Move ${t.n} later`}>
+                      <Icon name="down" />
+                    </button>
                   </>
                 )}
-                <TierGroup
-                  label="🍽️ Food tier"
-                  tiers={fTiers}
-                  perNight={false}
-                  nights={days}
-                  value={st.fd}
-                  onChange={(idx) => updateStop(slot.id, i, { fd: idx })}
-                  currency={currency}
-                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeStop(slot.id, i);
+                    if (!multi) onClose();
+                  }}
+                  className="btn btn-danger btn-sm"
+                  aria-label={`Remove ${t.n}`}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
 
-                {/* Phase 26 step 3: the activity browser. With several cities
-                    in one weekend, each list starts closed. */}
-                <ActivityBrowser
-                  key={`${st.tripId}-${i}`}
-                  trip={t}
-                  picked={st.act}
-                  onToggle={(id) => toggleAct(slot.id, i, id)}
-                  onAddMany={(ids) => addActivities(slot.id, i, ids)}
+            <div className="flex flex-wrap gap-x-8 gap-y-3">
+              <Stepper
+                label="Nights"
+                value={st.nights}
+                min={0}
+                max={14}
+                onChange={(nights) => updateStop(slot.id, i, { nights })}
+                hint={st.nights === 0 ? "Day trip" : undefined}
+              />
+              {!multi && travelersStepper}
+            </div>
+
+            {st.nights > 0 && (
+              <div>
+                <TierGroup
+                  label="Lodging"
+                  tiers={lodgingTiers(t.ci, travelers)}
+                  times={st.nights}
+                  travelers={travelers}
+                  value={st.l}
+                  onChange={(idx) => updateStop(slot.id, i, { l: idx })}
                   currency={currency}
-                  defaultOpen={stops.length === 1}
                 />
-                {t.f.length > 0 && (
-                  <CheckList
-                    label="🍜 Signature food (bucket list — free, doesn't count toward totals)"
-                    items={t.f}
-                    checked={st.sig}
-                    onToggle={(idx) => toggleSig(slot.id, i, idx)}
-                    refOnly
-                    currency={currency}
+                {(st.l === 2 || st.l === 3) && (
+                  <LiveHotelPrice
+                    city={t.n}
+                    checkIn={sd[i] ? iso(sd[i].in) : null}
+                    checkOut={sd[i] ? iso(sd[i].out) : null}
+                    guests={travelers}
+                    tier={st.l === 2 ? "private" : "boutique"}
                   />
                 )}
               </div>
-            );
-          })}
-        </div>
+            )}
+            <TierGroup
+              label={`Food, ${days} day${days > 1 ? "s" : ""}`}
+              tiers={foodTiers(t.ci)}
+              times={days}
+              value={st.fd}
+              onChange={(idx) => updateStop(slot.id, i, { fd: idx })}
+              currency={currency}
+            />
 
-        {costs && (
-          <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-3 sm:grid-cols-5">
-            {[
-              ["Travel", costs.travel, null],
-              ["Lodging", costs.lodg, costs.lodg * travelers],
-              ["Food", costs.food, null],
-              ["Activities", costs.act, null],
-              ["Total (per person)", costs.total, costs.total * travelers],
-            ].map(([label, val, group]) => (
-              <div key={label as string} className="rounded-lg bg-surface-muted p-2 text-center">
-                <b className="block text-sm text-accent">{formatMoney(val as number, currency)}</b>
-                {group !== null && travelers > 1 && (
-                  <span className="block text-[10px] text-muted">{formatMoney(group as number, currency)} for {travelers}</span>
-                )}
-                <span className="text-[10px] text-muted">{label}</span>
-              </div>
-            ))}
-          </div>
-        )}
+            {/* With several cities in one weekend, each list starts closed. */}
+            <ActivityBrowser
+              key={`${st.tripId}-${i}`}
+              trip={t}
+              picked={st.act}
+              onToggle={(id) => toggleAct(slot.id, i, id)}
+              onAddMany={(ids) => addActivities(slot.id, i, ids)}
+              currency={currency}
+              defaultOpen={!multi}
+            />
 
-        {userId && plan.ownerId && (plan.ownerId === userId || plan.collaboratorIds?.includes(userId)) && (
-          <SlotCollab planId={plan.id} slotId={slot.id} userId={userId} />
-        )}
-      </div>
-    </div>
+            {t.f.length > 0 && (
+              <fieldset>
+                <legend className="text-sm font-semibold text-ink">
+                  Dishes to try <span className="font-normal text-muted">already covered by your food budget</span>
+                </legend>
+                {t.f.map(([name, price], idx) => (
+                  <label key={name} className="flex min-h-8 cursor-pointer items-center gap-2.5 text-sm pointer-coarse:min-h-11">
+                    <input type="checkbox" checked={st.sig[idx] ?? false} onChange={() => toggleSig(slot.id, i, idx)} className="h-4 w-4 accent-primary" />
+                    <span className="flex-1 text-ink">{name}</span>
+                    <span className="text-muted tabular-nums">{price ? `about ${formatMoney(price, currency)}` : "free"}</span>
+                  </label>
+                ))}
+              </fieldset>
+            )}
+          </section>
+        );
+      })}
+
+      {userId && plan.ownerId && (plan.ownerId === userId || plan.collaboratorIds?.includes(userId)) && (
+        <SlotCollab planId={plan.id} slotId={slot.id} userId={userId} />
+      )}
+    </Dialog>
   );
 }
 
 function TierGroup({
   label,
   tiers,
-  perNight,
-  nights,
+  times,
   value,
   onChange,
-  travelers,
+  travelers = 1,
   currency,
 }: {
   label: string;
   tiers: [string, number][];
-  perNight: boolean;
-  nights: number;
+  /** Nights of lodging or days of food the price is multiplied by. */
+  times: number;
   value: number;
   onChange: (idx: number) => void;
-  // Phase 8: when set (>1), shows the whole-group total alongside the
-  // per-person price -- only lodging is group-aware, food/activities don't
-  // split, so this is omitted for the food TierGroup.
+  // Phase 8: when >1, shows the whole-group total too -- only lodging is
+  // group-aware, so the food group leaves it out.
   travelers?: number;
   currency: Currency;
 }) {
   return (
-    <div className="mt-3">
-      <h5 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
-        {label}
-      </h5>
-      <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-        {tiers.map(([name, price], idx) => {
-          const perPerson = price * nights;
-          return (
-            <button
-              key={name}
-              type="button"
-              onClick={() => onChange(idx)}
-              className={`rounded-lg border px-2 py-1.5 text-left text-[11px] transition-colors ${
-                value === idx
-                  ? "border-primary bg-primary-soft text-ink"
-                  : "border-border bg-surface text-muted hover:border-primary/40"
-              }`}
-            >
-              <span className="block truncate font-medium">{name}</span>
-              <span className="text-accent">
-                {formatMoney(perPerson, currency)}
-                {perNight ? "" : " total"}
-              </span>
-              {!!travelers && travelers > 1 && (
-                <span className="block text-[10px] text-muted">{formatMoney(perPerson * travelers, currency)} for {travelers}</span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function CheckList({
-  label,
-  items,
-  checked,
-  onToggle,
-  refOnly = false,
-  currency,
-}: {
-  label: string;
-  items: [string, number][];
-  checked: boolean[];
-  onToggle: (idx: number) => void;
-  // Phase 7: signature dishes are a $0 bucket list -- their price is shown
-  // for reference only, not counted, so it renders greyed/labeled instead of
-  // the normal counted-green style activities use.
-  refOnly?: boolean;
-  currency: Currency;
-}) {
-  return (
-    <div className="mt-3">
-      <h5 className="mb-1 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
-        {label}
-      </h5>
-      <div className="space-y-1">
-        {items.map(([name, price], idx) => (
-          <label
+    <div role="group" aria-label={label}>
+      <h4 className="mb-1.5 text-sm font-semibold text-ink">{label}</h4>
+      <div className={`grid grid-cols-2 gap-2 ${tiers.length === 4 ? "sm:grid-cols-4" : "sm:grid-cols-3"}`}>
+        {tiers.map(([name, price], idx) => (
+          <button
             key={name}
-            className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-xs hover:bg-surface"
+            type="button"
+            aria-pressed={value === idx}
+            onClick={() => onChange(idx)}
+            className={`rounded-lg border px-3 py-2 text-left text-sm leading-snug ${
+              value === idx ? "border-primary bg-primary-soft text-ink" : "border-border-strong text-ink hover:border-primary"
+            }`}
           >
-            <input
-              type="checkbox"
-              checked={checked[idx] ?? false}
-              onChange={() => onToggle(idx)}
-              className="accent-primary"
-            />
-            <span className="flex-1 text-ink">{name}</span>
-            <span className={refOnly ? "text-muted" : "text-accent"}>
-              {refOnly ? (price ? `ref ${formatMoney(price, currency)}` : "free") : price ? formatMoney(price, currency) : "free"}
+            <span className="block">{name}</span>
+            <span className="text-muted tabular-nums">
+              {formatMoney(price * times, currency)}
+              {travelers > 1 && ` (${formatMoney(price * times * travelers, currency)} for ${travelers})`}
             </span>
-          </label>
+          </button>
         ))}
       </div>
     </div>

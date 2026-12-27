@@ -42,7 +42,7 @@ export default function TripEditForm({
         Object.assign(change, { [key]: rooms[key] });
     }
     if (!Object.keys(change).length) {
-      setError("Change a date, destination or room preference first.");
+      setError("Change something first.");
       return;
     }
     setBusy(true);
@@ -68,10 +68,9 @@ export default function TripEditForm({
         void submit();
       }}
     >
-      <h2 className="font-heading text-xl">Suggest an edit</h2>
+      <h2 className="font-heading text-lg font-semibold">Suggest a change</h2>
       <p className="text-sm text-muted">
-        Everyone Going can vote. These changes apply only after a majority
-        approves.
+        It applies once more than half of the people going approve.
       </p>
       <div className="grid grid-cols-2 gap-3">
         <label className="text-sm">
@@ -96,7 +95,7 @@ export default function TripEditForm({
           />
         </label>
       </div>
-      <h3 className="font-bold">Destinations, in order</h3>
+      <h3 className="font-semibold">Destinations</h3>
       {stops.map((s, i) => (
         <div
           key={`${s.tripId}:${i}`}
@@ -197,13 +196,13 @@ export default function TripEditForm({
           <span className="text-sm">
             {key === "couples_share_bed"
               ? "Couples share a bed"
-              : "Mixed-gender rooms OK"}
+              : "Mixed-gender rooms are fine"}
           </span>
           <Switch
             label={
               key === "couples_share_bed"
                 ? "Couples share a bed"
-                : "Mixed-gender rooms OK"
+                : "Mixed-gender rooms are fine"
             }
             checked={rooms[key]}
             onChange={(v) => setRooms((r) => ({ ...r, [key]: v }))}

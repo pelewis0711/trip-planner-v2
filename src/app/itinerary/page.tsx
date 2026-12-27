@@ -1,7 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
+import { usePlanReady } from "@/lib/store/usePlanReady";
 import { getSlotsForPlan } from "@/lib/calc/semester";
 import { makeCtx } from "@/lib/calc/context";
 import { blendedTotals, grandTotals, travelersFor } from "@/lib/calc/costs";
@@ -9,263 +11,199 @@ import { liveAdjustedGrandTotals } from "@/lib/calc/livePricing";
 import { useLivePriceStore } from "@/lib/store/livePrices";
 import { schengenDays, schengenStatus } from "@/lib/calc/schengen";
 import { BAGS, type BagOption } from "@/lib/calc/pricing";
-import SummaryBar from "@/components/itinerary/SummaryBar";
+import { formatMoney, fromInput, toInput } from "@/lib/calc/currency";
+import { planGrandTotals } from "@/lib/planTotals";
+import CostBreakdown from "@/components/itinerary/CostBreakdown";
 import SlotItinerary from "@/components/itinerary/SlotItinerary";
 import CheatSheet from "@/components/itinerary/CheatSheet";
-import SetupWizardModal from "@/components/onboarding/SetupWizardModal";
-import { formatMoney } from "@/lib/calc/currency";
+import SetupPrompt from "@/components/onboarding/SetupPrompt";
+import PageHeader from "@/components/ui/PageHeader";
+import PageSkeleton from "@/components/ui/PageSkeleton";
+import Stepper from "@/components/ui/Stepper";
+
+const EURAIL = 296;
 
 export default function ItineraryPage() {
+  const ready = usePlanReady();
   const activePlan = useActivePlan();
-  const { home, placements, bag, budget, useLivePrices, defaultTravelers } = activePlan;
-  const [wizardOpen, setWizardOpen] = useState(false);
-  // Phase 9 step 3: same "never configured at all" check as Calendar's —
-  // swaps this page's empty-state copy/CTA to point at setup instead of the
-  // generic "go place a trip" message, for a brand-new anonymous visitor.
-  const isUnconfigured = !home && !activePlan.semester;
+  const { home, placements, bag, budget, useLivePrices, defaultTravelers, semester } = activePlan;
   const setBag = usePlanStore((s) => s.setBag);
   const setBudget = usePlanStore((s) => s.setBudget);
   const setUseLivePrices = usePlanStore((s) => s.setUseLivePrices);
   const setDefaultTravelers = usePlanStore((s) => s.setDefaultTravelers);
-  // Phase 9: the Schengen tracker and Eurail tips only make sense for
-  // someone actually studying in Europe under a Schengen study visa --
-  // hidden everywhere when this profile toggle (Settings) is off.
+  // The Schengen count and Eurail only make sense for someone studying in
+  // Europe; hidden when that setting is off.
   const studyingInEurope = usePlanStore((s) => s.defaultStudyingInEurope);
   const currency = usePlanStore((s) => s.defaultCurrency);
   const money = (n: number) => formatMoney(n, currency);
   const livePrices = useLivePriceStore((s) => s.prices);
 
-  const [editingBudget, setEditingBudget] = useState(false);
-  const [budgetInput, setBudgetInput] = useState("");
-
   const ctx = useMemo(() => makeCtx(home, bag), [home, bag]);
   const slots = useMemo(() => getSlotsForPlan(activePlan), [activePlan]);
-  const semesterYear = activePlan.semester ? Number(activePlan.semester.start.slice(0, 4)) : 2027;
+
+  if (!ready) return <PageSkeleton blocks={3} />;
+  if (!home && !semester) return <SetupPrompt>Costs and dates here come from your own program.</SetupPrompt>;
+
+  const travelers = defaultTravelers ?? 1;
+  const year = semester ? Number(semester.start.slice(0, 4)) : 2027;
   const g = useLivePrices
-    ? liveAdjustedGrandTotals(placements, ctx, slots, semesterYear, livePrices, defaultTravelers ?? 1)
-    : grandTotals(placements, ctx, defaultTravelers ?? 1);
-  const bt = blendedTotals(placements, ctx, defaultTravelers ?? 1);
-  const schD = schengenDays(placements, home, ctx.tripOf);
-  const schStatus = schengenStatus(schD);
-  const ordered = slots.filter((s) => placements[s.id]?.stops.length);
-  const contingency = g.total * 0.12;
-  const remaining = budget !== null ? budget - bt.blend : null;
+    ? liveAdjustedGrandTotals(placements, ctx, slots, year, livePrices, travelers)
+    : grandTotals(placements, ctx, travelers);
 
   if (g.count === 0) {
     return (
-      <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-        <div className="rounded-card border-2 border-dashed border-border p-14 text-center">
-          <h2 className="font-heading text-xl font-semibold text-ink">
-            {isUnconfigured ? "Let's set up your trip first" : "No trips scheduled yet"}
-          </h2>
-          <p className="mt-2 text-sm text-muted">
-            {isUnconfigured
-              ? "Pick your host city and semester dates so your calendar and totals match your own program."
-              : "Head to the Trip Catalog and drag options onto your Calendar. Your live itinerary and category totals will build here."}
-          </p>
-          {isUnconfigured && (
-            <button type="button" onClick={() => setWizardOpen(true)} className="btn btn-primary btn-lg mt-5">
-              Set up now
-            </button>
-          )}
+      <div className="page">
+        <div className="mx-auto max-w-md py-12 text-center sm:py-20">
+          <h1 className="font-heading text-2xl font-semibold text-ink">No trips planned yet</h1>
+          <p className="mt-2 text-sm text-muted">Add a trip to a weekend to see its costs and booking links here.</p>
+          <Link href="/catalog" className="btn btn-primary btn-lg mt-5">Browse trips</Link>
         </div>
-        {wizardOpen && <SetupWizardModal onClose={() => setWizardOpen(false)} />}
       </div>
     );
   }
 
+  const ordered = slots.filter((s) => placements[s.id]?.stops.length);
+  const { nights } = planGrandTotals(activePlan);
+  const bt = blendedTotals(placements, ctx, travelers);
+  const schDays = schengenDays(placements, home, ctx.tripOf);
+  const schStatus = schengenStatus(schDays);
+  const buffer = g.total * 0.12;
+  const eurail = studyingInEurope ? EURAIL : 0;
+  const left = budget !== null ? budget - bt.blend : null;
+
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <div className="rounded-card border border-border bg-surface p-5 print:border-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="font-heading text-xl font-semibold text-ink">Itinerary &amp; Live Totals</h2>
-            <p className="mt-1 text-sm text-muted">
-              {g.count} trip{g.count > 1 ? "s" : ""} scheduled · per person, {currency}. Everything
-              recomputes as you edit trips on the Calendar.
-            </p>
-          </div>
-          <button type="button" onClick={() => window.print()} className="btn btn-secondary btn-sm print:hidden">
-            🖨️ Print / Save as PDF
+    <div className="page">
+      <PageHeader
+        title="Itinerary"
+        meta={`${activePlan.name}, ${g.count} trip${g.count > 1 ? "s" : ""}, ${nights} night${nights === 1 ? "" : "s"} away`}
+        actions={
+          <button type="button" onClick={() => window.print()} className="btn btn-secondary btn-md">
+            Print or save PDF
           </button>
-        </div>
+        }
+      />
 
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          {[
-            ["Travel", g.travel, "text-sky-600", null],
-            ["Lodging", g.lodg, "text-primary", g.lodgGroup],
-            ["Food", g.food, "text-amber-600", null],
-            ["Activities", g.act, "text-success", null],
-            ["Trips subtotal (per person)", g.total, "text-accent", g.totalGroup],
-          ].map(([label, val, cls, group]) => (
-            <div key={label as string} className="rounded-xl border border-border bg-surface-muted p-3 text-center">
-              <b className={`block text-xl font-extrabold ${cls}`}>{money(val as number)}</b>
-              {group !== null && (group as number) !== (val as number) && (
-                <span className="block text-[11px] text-muted">{money(group as number)} group total</span>
+      <section aria-label="Costs" className="mt-4 rounded-card border border-border bg-surface p-4 sm:p-5">
+        <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[1fr_19rem]">
+          <div>
+            <p className="text-3xl font-semibold text-ink tabular-nums">
+              {money(g.total)} <span className="text-base font-normal text-muted">per person</span>
+            </p>
+            <p className="mt-0.5 mb-4 min-h-5 text-sm">
+              {g.totalGroup !== g.total && <span className="text-muted">{money(g.totalGroup)} for everyone. </span>}
+              {bt.booked > 0 && (
+                <span className="text-muted">
+                  {money(bt.blend)}{" "}counting what you&apos;ve booked.{" "}
+                </span>
               )}
-              <span className="text-[11px] text-muted">{label}</span>
+              {left !== null && (
+                <span className={`font-semibold ${left < 0 ? "text-danger" : "text-success"}`}>
+                  {money(Math.abs(left))} {left < 0 ? "over budget" : "left in budget"}.
+                </span>
+              )}
+            </p>
+            <CostBreakdown travel={g.travel} lodg={g.lodg} food={g.food} act={g.act} total={g.total} />
+          </div>
+          <div className="space-y-1.5 border-t border-border pt-4 text-sm lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
+            <Line label="Trips" value={money(g.total)} />
+            <Line label="12% buffer" value={money(buffer)} />
+            {eurail > 0 && <Line label="Eurail youth pass (optional)" value={money(eurail)} />}
+            <div className="flex justify-between gap-4 border-t border-border pt-1.5 font-semibold text-ink">
+              <span>Set aside</span>
+              <span className="tabular-nums">{money(g.total + eurail + buffer)}</span>
             </div>
-          ))}
+            <p className="text-xs text-muted">Not included: everyday living costs{home ? ` in ${home}` : ""}.</p>
+            {studyingInEurope && (
+              <div className={`flex justify-between gap-4 pt-2 ${schStatus === "red" ? "font-semibold text-danger" : schStatus === "amber" ? "font-semibold text-warning" : "text-muted"}`}>
+                <span>Schengen days</span>
+                <span className="tabular-nums">{schDays} of 90</span>
+              </div>
+            )}
+            {studyingInEurope && schStatus !== "ok" && (
+              <p className="text-xs text-ink">
+                {schStatus === "red"
+                  ? "Over the 90-day limit. Swap a trip for a country outside Schengen."
+                  : "Close to the 90-day limit. Leave room for unplanned trips."}
+              </p>
+            )}
+          </div>
         </div>
 
-        <SummaryBar travel={g.travel} lodg={g.lodg} food={g.food} act={g.act} total={g.total} />
-
-        {studyingInEurope && (
-          <div className="mt-3 flex flex-wrap items-center gap-4 text-sm">
-            <span
-              className={
-                schStatus === "red"
-                  ? "font-bold text-danger"
-                  : schStatus === "amber"
-                    ? "font-semibold text-warning"
-                    : "text-ink"
-              }
-            >
-              🛂 Schengen days: <b>{schD}</b> / 90 per 180
-              {schStatus === "red" && " — OVER the limit. Swap a trip for a non-Schengen one."}
-              {schStatus === "amber" && " — cutting it close, leave buffer for spontaneous trips."}
-            </span>
-          </div>
-        )}
-
-        <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs">
-          <label className="flex items-center gap-1.5 text-muted">
-            🧳 Flight extras:
-            <select
-              value={bag}
-              onChange={(e) => setBag(e.target.value as BagOption)}
-              className="rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-            >
-              {(Object.entries(BAGS) as [BagOption, [string, number]][]).map(([k, v]) => (
+        <div className="mt-5 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-border pt-4 text-sm print:hidden">
+          <label className="flex items-center gap-2 text-muted">
+            Budget
+            <BudgetField key={currency} value={toInput(budget, currency)} onSave={(v) => setBudget(fromInput(v, currency))} />
+          </label>
+          <label className="flex items-center gap-2 text-muted">
+            Bags
+            <select value={bag} onChange={(e) => setBag(e.target.value as BagOption)} className="field field-sm">
+              {(Object.entries(BAGS) as [BagOption, [string, number]][]).map(([k, [label, price]]) => (
                 <option key={k} value={k}>
-                  {v[0]}
-                  {v[1] ? ` (+${formatMoney(v[1], currency)}/flight)` : ""}
+                  {label}
+                  {price ? ` (+${money(price)} per flight)` : ""}
                 </option>
               ))}
             </select>
           </label>
-
-          <label className="flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 font-semibold text-muted">
-            👥 Default travelers
-            <button
-              type="button"
-              onClick={() => setDefaultTravelers(Math.max(1, (defaultTravelers ?? 1) - 1))}
-              className="btn btn-secondary px-1.5 font-bold text-ink"
-            >
-              −
-            </button>
-            <span className="w-4 text-center text-primary">{defaultTravelers ?? 1}</span>
-            <button
-              type="button"
-              onClick={() => setDefaultTravelers(Math.min(20, (defaultTravelers ?? 1) + 1))}
-              className="btn btn-secondary px-1.5 font-bold text-ink"
-            >
-              +
-            </button>
-          </label>
-
-          {editingBudget ? (
-            <span className="flex items-center gap-1.5">
-              <input
-                type="number"
-                autoFocus
-                min={0}
-                value={budgetInput}
-                onChange={(e) => setBudgetInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    setBudget(budgetInput === "" ? null : Math.max(0, +budgetInput || 0));
-                    setEditingBudget(false);
-                  }
-                  if (e.key === "Escape") setEditingBudget(false);
-                }}
-                placeholder={currency}
-                className="w-24 rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setBudget(budgetInput === "" ? null : Math.max(0, +budgetInput || 0));
-                  setEditingBudget(false);
-                }}
-                className="btn btn-primary px-2 py-1 font-bold"
-              >
-                Save
-              </button>
-            </span>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                setBudgetInput(budget !== null ? String(budget) : "");
-                setEditingBudget(true);
-              }}
-              className="btn btn-secondary btn-sm"
-            >
-              💰 {budget !== null ? `Budget: ${money(budget)}` : "Set travel budget"}
-            </button>
-          )}
-
-          {bt.booked > 0 && (
-            <span className="text-muted">
-              📌 {bt.booked} slot{bt.booked > 1 ? "s" : ""} with booked actuals → projected{" "}
-              <b className="text-ink">{money(bt.blend)}</b>{" "}
-              <span className={bt.blend > bt.est ? "text-danger" : "text-success"}>
-                ({bt.blend >= bt.est ? "+" : ""}
-                {money(bt.blend - bt.est)} vs estimate)
-              </span>
-            </span>
-          )}
-
-          {budget !== null && remaining !== null && (
-            <span className={`font-bold ${remaining < 0 ? "text-danger" : "text-success"}`}>
-              {remaining < 0 ? `OVER budget by ${money(-remaining)}` : `${money(remaining)} remaining`}
-            </span>
-          )}
-
-          <label className="flex items-center gap-1.5 rounded-full border border-border bg-surface px-3 py-1.5 font-semibold text-muted">
-            <input
-              type="checkbox"
-              checked={!!useLivePrices}
-              onChange={(e) => setUseLivePrices(e.target.checked)}
-              className="accent-primary"
-            />
-            ✈️ Use live flight prices
+          <Stepper label="Travelers" value={travelers} min={1} max={20} onChange={setDefaultTravelers} />
+          <label className="flex min-h-9 items-center gap-2 text-ink">
+            <input type="checkbox" checked={!!useLivePrices} onChange={(e) => setUseLivePrices(e.target.checked)} className="h-4 w-4 accent-primary" />
+            Use live fares where available
           </label>
         </div>
+      </section>
 
-        <div className="mt-3 rounded-xl border border-warning/40 bg-warning/10 px-4 py-2.5 text-[12.5px] text-warning">
-          {studyingInEurope && (
-            <>➕ Eurail Global Pass (Youth, 10 days/2 mo) ≈ <b>{money(296)}</b> if you&apos;re doing the rail-heavy trips · </>
-          )}
-          +12% contingency buffer ≈ <b>{money(contingency)}</b> → <b>estimated grand total ≈{" "}
-          {money(g.total + (studyingInEurope ? 296 : 0) + contingency)}</b>. Excludes normal {home || "home-city"} weekday living/housing.
-        </div>
-      </div>
-
-      <div className="print:hidden">
-        <div className="mt-4">
-          <CheatSheet studyingInEurope={studyingInEurope} />
-        </div>
-      </div>
-
-      <h3 className="mt-6 mb-3 font-heading text-sm font-semibold text-ink">
-        Your schedule &amp; booking links (chronological)
-      </h3>
-      <div className="space-y-4">
+      <h2 className="sr-only">Trips</h2>
+      <div className="mt-4 space-y-4">
         {ordered.map((slot) => (
           <SlotItinerary
             key={slot.id}
             slot={slot}
             placement={placements[slot.id]}
             ctx={ctx}
-            home={home}
-            travelers={travelersFor(placements[slot.id], defaultTravelers ?? 1)}
-            year={semesterYear}
+            travelers={travelersFor(placements[slot.id], travelers)}
+            year={year}
             useLive={!!useLivePrices}
           />
         ))}
+        <div className="print:hidden">
+          <CheatSheet studyingInEurope={studyingInEurope} />
+        </div>
       </div>
     </div>
+  );
+}
+
+function Line({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex justify-between gap-4 text-muted">
+      <span>{label}</span>
+      <span className="text-ink tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+/** Saves on Enter or when you leave the field; empty clears the budget. */
+function BudgetField({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="number"
+      inputMode="decimal"
+      min={0}
+      step="any"
+      value={draft ?? value}
+      placeholder="Not set"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => {
+        if (draft !== null && draft !== value) onSave(draft);
+        setDraft(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") setDraft(null);
+      }}
+      className="field field-sm w-28 tabular-nums"
+    />
   );
 }

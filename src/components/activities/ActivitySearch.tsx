@@ -16,7 +16,8 @@ import { formatMoney } from "@/lib/calc/currency";
 import { ACTIVITY_CATEGORIES } from "@/lib/activityMeta";
 import { useActivityDescriptions } from "@/lib/activityDescriptions";
 import { EMPTY_QUERY, isFiltering, searchAcrossTrips, type BrowserQuery } from "@/lib/activityBrowser";
-import { ActivityRow, Chip, QueryControls } from "./parts";
+import Chip from "@/components/ui/Chip";
+import { ActivityRow, QueryControls } from "./parts";
 
 const CITY_PAGE = 25;
 const ITEMS_SHOWN = 3;
@@ -58,11 +59,11 @@ export default function ActivitySearch({
 
   return (
     <div className="mt-3">
-      <div className="rounded-card border border-border bg-surface p-3">
+      <div>
         <QueryControls
           query={query}
           setQuery={setControls}
-          categories={ACTIVITY_CATEGORIES.map((c) => ({ key: c.key, label: c.label, emoji: c.emoji }))}
+          categories={ACTIVITY_CATEGORIES}
           currency={currency}
           placeholder="Search activities"
           hideSearch
@@ -70,12 +71,11 @@ export default function ActivitySearch({
       </div>
 
       {!isFiltering(query) ? (
-        <div className="mt-4 rounded-card border-2 border-dashed border-border p-8 text-center">
-          <p className="text-sm text-ink">Search every city&apos;s activities at once.</p>
-          <p className="mt-1 text-xs text-muted">Type above or pick a filter. Try:</p>
+        <div className="py-14 text-center">
+          <p className="text-muted">Search or pick a filter to see matching activities in every city.</p>
           <div className="mt-3 flex flex-wrap justify-center gap-1.5">
             {SUGGESTIONS.map((s) => (
-              <Chip key={s} on={false} onClick={() => onSuggest(s)}>
+              <Chip key={s} selected={false} onClick={() => onSuggest(s)}>
                 {s}
               </Chip>
             ))}
@@ -83,7 +83,7 @@ export default function ActivitySearch({
         </div>
       ) : (
         <>
-          <div className="mt-3 flex items-center justify-between gap-2 text-xs text-muted">
+          <div className="mt-3 flex items-center gap-3 text-sm text-muted">
             <span>
               {total === 0
                 ? "No activities match"
@@ -93,17 +93,15 @@ export default function ActivitySearch({
               <button
                 type="button"
                 onClick={() => setControls((c) => ({ ...EMPTY_QUERY, sort: c.sort }))}
-                className="font-semibold text-primary hover:underline"
+                className="link"
               >
-                Clear chips
+                Clear filters
               </button>
             )}
           </div>
 
           {groups.length === 0 ? (
-            <div className="mt-3 rounded-card border-2 border-dashed border-border p-8 text-center text-sm text-muted">
-              Nothing matches. Try another word or fewer filters.
-            </div>
+            <p className="py-14 text-center text-muted">Try another word or fewer filters.</p>
           ) : (
             <div className="mt-2 space-y-3">
               {groups.slice(0, cityLimit).map(({ trip, items }) => {
@@ -111,18 +109,17 @@ export default function ActivitySearch({
                 const shown = open ? items : items.slice(0, ITEMS_SHOWN);
                 const { floor, ceiling } = priceRange(trip);
                 return (
-                  <section key={trip.id} className="rounded-card border border-border bg-surface p-3">
+                  <section key={trip.id} className="rounded-card border border-border bg-surface px-4 py-3">
                     <button
                       type="button"
                       onClick={() => setSheet({ trip, picked: [] })}
                       className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-left"
                     >
-                      <span className="font-heading text-base font-semibold text-ink">
-                        {trip.n} <span className="font-sans text-xs font-normal text-muted">· {trip.c}</span>
+                      <span className="font-heading text-base font-semibold text-ink underline decoration-border-strong underline-offset-4">
+                        {trip.n}<span className="font-sans text-sm font-normal text-muted">, {trip.c}</span>
                       </span>
-                      <span className="text-[11px] text-muted">
-                        {items.length} {items.length === 1 ? "match" : "matches"} · trip{" "}
-                        {formatMoney(floor, currency)}–{formatMoney(ceiling, currency)}
+                      <span className="text-sm text-muted tabular-nums">
+                        Trip {formatMoney(floor, currency)}–{formatMoney(ceiling, currency)}
                       </span>
                     </button>
                     <ul className="mt-1 divide-y divide-border">
@@ -146,7 +143,7 @@ export default function ActivitySearch({
                             return next;
                           })
                         }
-                        className="mt-1 text-[11px] font-semibold text-primary hover:underline"
+                        className="link mt-1 text-sm"
                       >
                         {open ? "Show fewer" : `Show all ${items.length} in ${trip.n}`}
                       </button>

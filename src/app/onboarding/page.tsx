@@ -8,6 +8,7 @@ import { usePlanStore } from "@/lib/store/plan";
 import { useCustomHomesStore } from "@/lib/store/customHomes";
 import { isKnownCity } from "@/lib/resolveHome";
 import { fetchUserSettings, saveUserSettings, rowToOnboardingValues } from "@/lib/supabase/settings";
+import { ListSkeleton } from "@/components/ui/PageSkeleton";
 import OnboardingFlow, { EMPTY_ONBOARDING_DEFAULTS, type OnboardingResult, type OnboardingValues } from "@/components/onboarding/OnboardingFlow";
 
 export default function OnboardingPage() {
@@ -82,30 +83,27 @@ export default function OnboardingPage() {
 
   if (!initial) {
     return (
-      <div className="mx-auto max-w-lg px-4 py-16 text-center text-sm text-muted">Loading…</div>
+      <div className="mx-auto w-full max-w-lg px-4 py-10 sm:py-16">
+        <ListSkeleton rows={2} />
+      </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-lg px-4 py-10 sm:py-16">
-      <h1 className="font-heading text-xl font-semibold text-ink">Set up your semester</h1>
+    <div className="mx-auto w-full max-w-lg px-4 py-10 sm:py-16">
+      <h1 className="font-heading text-2xl font-semibold text-ink">Set up your semester</h1>
       <p className="mt-2 text-sm text-muted">
-        A few quick questions so the calendar and Schengen tracker match your actual program.
-        Everything here is editable later from Settings.
+        This fills your calendar with free weekends and prices trips from your city. You can change it later in Settings.
       </p>
       {saveError && (
         <div className="mt-6 rounded-card border border-danger/30 bg-danger/10 p-4 text-sm text-danger">
-          <p className="font-semibold">Your setup was saved on this device, but syncing it to your account failed.</p>
-          <p className="mt-1">
-            Your calendar and plan already reflect what you just entered — this only affects seeing it on other
-            devices. Check your connection and try again.
-          </p>
+          <p>Saved on this device, but not to your account, so your other devices won&apos;t have it yet. Check your connection and try again.</p>
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={retrySave} disabled={saving} className="btn btn-danger btn-sm">
-              {saving ? "Retrying…" : "Retry sync"}
+            <button type="button" onClick={retrySave} disabled={saving} className="btn btn-secondary btn-sm">
+              {saving ? "Retrying…" : "Try again"}
             </button>
             <button type="button" onClick={() => router.replace("/")} className="btn btn-ghost btn-sm">
-              Continue anyway
+              Continue for now
             </button>
           </div>
         </div>

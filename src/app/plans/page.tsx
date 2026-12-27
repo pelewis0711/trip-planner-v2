@@ -8,9 +8,13 @@ import { downloadPlanJson, parsePlanFile } from "@/lib/planIO";
 import { extractShareToken } from "@/lib/supabase/sharedLink";
 import PlanCard from "@/components/plans/PlanCard";
 import CompareTable from "@/components/plans/CompareTable";
+import PageHeader from "@/components/ui/PageHeader";
+import PageSkeleton from "@/components/ui/PageSkeleton";
+import { usePlanReady } from "@/lib/store/usePlanReady";
 
 export default function PlansPage() {
   const router = useRouter();
+  const ready = usePlanReady();
   const plans = usePlanStore((s) => s.plans);
   const activeId = usePlanStore((s) => s.activeId);
   const compareIds = usePlanStore((s) => s.compareIds);
@@ -59,63 +63,43 @@ export default function PlansPage() {
     router.push(`/shared/${token}`);
   };
 
+  const handleNew = () => {
+    const name = prompt("Name this plan", `Plan ${ids.length + 1}`);
+    if (name !== null) newPlan(name.trim() || undefined); // null = cancelled
+  };
+
+  if (!ready) return <PageSkeleton blocks={3} />;
+
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <div className="rounded-card border border-border bg-surface p-5">
-        <h2 className="font-heading text-xl font-semibold text-ink">Plans &amp; Compare</h2>
-        <p className="mt-1 text-sm text-muted">
-          Every change you make is saved automatically, on this device and to your account. Build multiple versions of
-          your semester — a budget one, a bucket-list one — then tick <b className="text-ink">compare</b>{" "}
-          on two or more and see them side by side below. Share a plan as a .json to send it to a
-          friend (import theirs to compare against yours).
-        </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => newPlan(prompt("Name this plan:", `Plan ${ids.length + 1}`) || undefined)}
-            className="btn btn-primary btn-sm"
-          >
-            ＋ New plan
-          </button>
-          <button type="button" onClick={() => fileInput.current?.click()} className="btn btn-secondary btn-sm">
-            ⤒ Import plan file
-          </button>
-          <input
-            ref={fileInput}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) handleImport(file);
-              e.target.value = "";
-            }}
-          />
-          <button type="button" onClick={compareAll} className="btn btn-secondary btn-sm">
-            Compare all
-          </button>
-          <button type="button" onClick={clearCompare} className="btn btn-secondary btn-sm">
-            Clear comparison
-          </button>
-        </div>
+    <div className="page">
+      <PageHeader
+        title="Plans"
+        meta="Try different versions of your semester and compare the cost."
+        actions={
+          <>
+            <button type="button" onClick={() => fileInput.current?.click()} className="btn btn-secondary btn-md">
+              Import file
+            </button>
+            <button type="button" onClick={handleNew} className="btn btn-primary btn-md">
+              New plan
+            </button>
+          </>
+        }
+      />
+      <input
+        ref={fileInput}
+        type="file"
+        accept="application/json,.json"
+        aria-label="Import a plan file"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) handleImport(file);
+          e.target.value = "";
+        }}
+      />
 
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
-          <span className="text-xs font-semibold text-muted">🔗 Have a friend&apos;s share link?</span>
-          <input
-            type="text"
-            value={friendLink}
-            onChange={(e) => setFriendLink(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleOpenFriendLink()}
-            placeholder="Paste the link they sent you"
-            className="min-w-0 flex-1 rounded-md border border-border bg-surface-muted px-2.5 py-1.5 text-xs text-ink placeholder:text-muted"
-          />
-          <button type="button" onClick={handleOpenFriendLink} className="btn btn-secondary btn-sm">
-            Open
-          </button>
-        </div>
-      </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <div className="mt-4 grid grid-cols-1 items-start gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {ids.map((id) => (
           <PlanCard
             key={id}
@@ -134,9 +118,41 @@ export default function PlansPage() {
         ))}
       </div>
 
-      <div className="mt-5">
-        <CompareTable plans={plans} planIds={validCompareIds} activeId={activeId} />
-      </div>
+      <form
+        className="mt-4 flex flex-wrap items-center gap-2 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleOpenFriendLink();
+        }}
+      >
+        <label htmlFor="friend-link" className="text-muted">Open a friend&apos;s plan</label>
+        <input
+          id="friend-link"
+          type="text"
+          value={friendLink}
+          onChange={(e) => setFriendLink(e.target.value)}
+          placeholder="Paste their share link"
+          className="field field-sm min-w-0 flex-1 basis-56 sm:max-w-md"
+        />
+        <button disabled={!friendLink.trim()} className="btn btn-secondary btn-sm">Open link</button>
+      </form>
+
+      {ids.length > 1 && (
+        <section className="mt-8">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-heading text-lg font-semibold text-ink">Compare</h2>
+            <div className="flex gap-1">
+              {validCompareIds.length < ids.length && (
+                <button type="button" onClick={compareAll} className="btn btn-quiet btn-sm">Compare all</button>
+              )}
+              {validCompareIds.length > 0 && (
+                <button type="button" onClick={clearCompare} className="btn btn-quiet btn-sm">Clear</button>
+              )}
+            </div>
+          </div>
+          <CompareTable plans={plans} planIds={validCompareIds} activeId={activeId} />
+        </section>
+      )}
     </div>
   );
 }

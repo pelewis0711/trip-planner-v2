@@ -6,17 +6,24 @@
 // instead of two. Fully controlled -- no internal state -- so callers
 // decide what "save" means (setSemesterFor a plan vs. building an
 // onboarding SemesterConfig).
+import Icon from "@/components/ui/Icon";
 import type { CustomBreak, SemesterConfig } from "@/lib/calc/semester";
 
 function uid() {
   return Math.random().toString(36).slice(2, 8);
 }
 
+export const semesterIsValid = (s: SemesterConfig) =>
+  !!s.start && !!s.end && s.start < s.end && s.breaks.every((b) => !!b.start && !!b.end && b.start <= b.end);
+
 const KIND_LABEL: Record<CustomBreak["kind"], string> = {
-  special: "Midweek / special",
-  break: "Multi-day break",
-  post: "Post-finals",
+  special: "Midweek days off",
+  break: "Break",
+  post: "After finals",
 };
+
+// One tap adds a named, fully editable break.
+const PRESETS = ["Spring break", "Fall break", "Reading week"];
 
 export default function SemesterDatesForm({
   value,
@@ -28,105 +35,60 @@ export default function SemesterDatesForm({
   const updateBreak = (id: string, patch: Partial<CustomBreak>) =>
     onChange({ ...value, breaks: value.breaks.map((b) => (b.id === id ? { ...b, ...patch } : b)) });
 
-  const addBreak = (label = "New break", kind: CustomBreak["kind"] = "break") =>
+  const addBreak = (label: string) =>
     onChange({
       ...value,
-      breaks: [...value.breaks, { id: uid(), label, start: value.start, end: value.start, kind }],
+      breaks: [...value.breaks, { id: uid(), label, start: value.start, end: value.start, kind: "break" }],
     });
 
   const removeBreak = (id: string) => onChange({ ...value, breaks: value.breaks.filter((b) => b.id !== id) });
-
-  // One-tap common presets -- still lands as a plain, fully-editable break
-  // (dates default to the term start, same as "+ Add break"), just saves
-  // typing out a label you'd type anyway.
-  const PRESETS: { label: string; emoji: string; kind: CustomBreak["kind"] }[] = [
-    { label: "Spring break", emoji: "🌴", kind: "break" },
-    { label: "Reading week", emoji: "📖", kind: "break" },
-    { label: "Fall break", emoji: "🍂", kind: "break" },
-  ];
+  const wrongOrder = !!value.start && !!value.end && value.start >= value.end;
 
   return (
-    <div className="space-y-3 text-[12px]">
-      <div className="flex flex-wrap gap-3">
-        <label className="flex flex-col gap-1 text-muted">
-          Start
-          <input
-            type="date"
-            value={value.start}
-            onChange={(e) => onChange({ ...value, start: e.target.value })}
-            className="rounded-md border border-border bg-surface px-2 py-1 text-ink"
-          />
-        </label>
-        <label className="flex flex-col gap-1 text-muted">
-          End
-          <input
-            type="date"
-            value={value.end}
-            onChange={(e) => onChange({ ...value, end: e.target.value })}
-            className="rounded-md border border-border bg-surface px-2 py-1 text-ink"
-          />
-        </label>
+    <div className="space-y-4 text-sm">
+      <div>
+        <div className="grid grid-cols-2 gap-3 sm:max-w-sm">
+          <label className="text-ink">
+            First day
+            <input type="date" value={value.start} onChange={(e) => onChange({ ...value, start: e.target.value })} className="field mt-1 w-full min-w-0" />
+          </label>
+          <label className="text-ink">
+            Last day
+            <input type="date" value={value.end} min={value.start} aria-invalid={wrongOrder || undefined} onChange={(e) => onChange({ ...value, end: e.target.value })} className="field mt-1 w-full min-w-0" />
+          </label>
+        </div>
+        {wrongOrder && <p role="alert" className="mt-1 text-danger">The last day has to be after the first day.</p>}
       </div>
 
-      <div>
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="font-semibold text-ink">Breaks / special windows</span>
-          <button type="button" onClick={() => addBreak()} className="btn btn-secondary px-2 py-0.5 text-[11px]">
-            ＋ Add break
-          </button>
-        </div>
-        <div className="mb-2 flex flex-wrap gap-1.5">
-          {PRESETS.map((p) => (
-            <button
-              key={p.label}
-              type="button"
-              onClick={() => addBreak(p.label, p.kind)}
-              className="rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-muted hover:border-primary/50 hover:text-primary"
-            >
-              {p.emoji} {p.label}
-            </button>
-          ))}
-        </div>
-        <div className="space-y-2">
+      <fieldset>
+        <legend className="mb-1.5 font-semibold text-ink">Breaks</legend>
+        <div className="divide-y divide-border">
           {value.breaks.map((b) => (
-            <div key={b.id} className="flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-surface p-2">
-              <input
-                type="text"
-                value={b.label}
-                onChange={(e) => updateBreak(b.id, { label: e.target.value })}
-                className="min-w-0 flex-1 rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-              />
-              <input
-                type="date"
-                value={b.start}
-                onChange={(e) => updateBreak(b.id, { start: e.target.value })}
-                className="rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-              />
-              <input
-                type="date"
-                value={b.end}
-                onChange={(e) => updateBreak(b.id, { end: e.target.value })}
-                className="rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-              />
-              <select
-                value={b.kind}
-                onChange={(e) => updateBreak(b.id, { kind: e.target.value as CustomBreak["kind"] })}
-                className="rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-              >
+            <div key={b.id} className="grid grid-cols-2 gap-2 py-2.5 first:pt-0 sm:grid-cols-[1fr_1fr_1fr_auto]">
+              <input type="text" value={b.label} aria-label="Break name" onChange={(e) => updateBreak(b.id, { label: e.target.value })} className="field field-sm col-span-full min-w-0" />
+              <input type="date" value={b.start} aria-label={`${b.label} starts`} onChange={(e) => updateBreak(b.id, { start: e.target.value, ...(e.target.value > b.end ? { end: e.target.value } : {}) })} className="field field-sm min-w-0" />
+              <input type="date" value={b.end} min={b.start} aria-label={`${b.label} ends`} onChange={(e) => updateBreak(b.id, { end: e.target.value })} className="field field-sm min-w-0" />
+              <select value={b.kind} aria-label={`${b.label} type`} onChange={(e) => updateBreak(b.id, { kind: e.target.value as CustomBreak["kind"] })} className="field field-sm min-w-0">
                 {(Object.entries(KIND_LABEL) as [CustomBreak["kind"], string][]).map(([k, l]) => (
                   <option key={k} value={k}>
                     {l}
                   </option>
                 ))}
               </select>
-              <button type="button" onClick={() => removeBreak(b.id)} className="btn btn-danger px-2 py-1 font-bold shrink-0">
-                ✕
+              <button type="button" onClick={() => removeBreak(b.id)} className="btn btn-danger btn-sm justify-self-end" aria-label={`Remove ${b.label}`}>
+                Remove
               </button>
             </div>
           ))}
-          {!value.breaks.length && <div className="text-muted">No breaks added — just weekends.</div>}
         </div>
-      </div>
+        <div className="mt-1 flex flex-wrap gap-2">
+          {[...PRESETS.filter((p) => !value.breaks.some((b) => b.label.toLowerCase() === p.toLowerCase())), "Other break"].map((p) => (
+            <button key={p} type="button" onClick={() => addBreak(p === "Other break" ? "New break" : p)} className="btn btn-secondary btn-sm">
+              <Icon name="plus" size={14} /> {p}
+            </button>
+          ))}
+        </div>
+      </fieldset>
     </div>
   );
 }

@@ -11,11 +11,10 @@ export const metadata: Metadata = {
   title: "WhereNext — plan your semester abroad",
 };
 
-const POINTS: [emoji: string, strong: string, rest: string][] = [
-  ["📅", "Your actual calendar", " — every free weekend and break, built from your program's dates."],
-  ["💸", "Weekend-by-weekend costs", " — flights, stays, food and activities, per person or split with friends."],
-  ["✈️", "Live flight prices", " shown alongside the estimates, wherever real fares exist."],
-  ["🗺️", "212 trips across 43 countries", ", with a Schengen-day tracker so you don't overstay."],
+const POINTS: [strong: string, rest: string][] = [
+  ["Your calendar", "Every free weekend and break, from your program's dates"],
+  ["Real costs", "Flights, stays, food and activities, alone or with friends"],
+  ["212 trips in 43 countries", "With live fares where they exist and a Schengen day count"],
 ];
 
 export default async function WelcomePage({
@@ -34,35 +33,29 @@ export default async function WelcomePage({
         <span className="font-heading text-2xl leading-none font-semibold text-ink">WhereNext</span>
       </div>
 
-      <h1 className="mt-6 font-heading text-2xl leading-tight font-bold text-ink sm:text-3xl">
+      <h1 className="mt-6 font-heading text-2xl leading-tight font-semibold text-ink sm:text-3xl">
         Plan every weekend of your semester abroad.
       </h1>
-      <p className="mt-3 text-sm text-muted sm:text-base">
-        WhereNext is a trip planner for study-abroad students. It lays out your real academic
-        calendar, prices each weekend trip, and checks live flight fares — so you can see what the
-        whole semester costs before you book anything.
+      <p className="mt-3 text-muted">
+        See what the whole semester costs before you book anything.
       </p>
 
-      <ul className="mt-6 space-y-2.5 rounded-card border border-border bg-surface p-5 text-sm text-muted">
-        {POINTS.map(([emoji, strong, rest]) => (
-          <li key={strong} className="flex gap-2.5">
-            <span aria-hidden>{emoji}</span>
-            <span>
-              <b className="text-ink">{strong}</b>
-              {rest}
-            </span>
-          </li>
+      <dl className="mt-6 space-y-3 border-t border-border pt-5">
+        {POINTS.map(([strong, rest]) => (
+          <div key={strong}>
+            <dt className="font-semibold text-ink">{strong}</dt>
+            <dd className="text-sm text-muted">{rest}</dd>
+          </div>
         ))}
-      </ul>
+      </dl>
 
       <Link href={signInHref} className="btn btn-primary btn-lg mt-7 w-full">
         Sign in with your school email
       </Link>
       <p className="mt-3 text-center text-xs text-muted">
-        WhereNext is for students, so signing up needs a university email address — usually one
-        ending in .edu.{" "}
-        <Link href="/privacy" className="font-medium text-primary hover:underline">
-          What we store
+        You need a university email, usually one ending in .edu.{" "}
+        <Link href="/privacy" className="link">
+          Privacy
         </Link>
       </p>
     </div>

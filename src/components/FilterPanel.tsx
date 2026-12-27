@@ -1,6 +1,7 @@
 "use client";
 
 import type { FilterGroup, FilterKey, FilterState } from "@/lib/filters";
+import Chip from "./ui/Chip";
 
 export default function FilterPanel({
   groups,
@@ -14,36 +15,18 @@ export default function FilterPanel({
   compact?: boolean;
 }) {
   return (
-    <div
-      className={`grid gap-4 rounded-card border border-border bg-surface p-4 ${
-        compact ? "grid-cols-1" : "sm:grid-cols-2 lg:grid-cols-3"
-      }`}
-    >
+    <div className={`grid gap-x-8 gap-y-4 border-y border-border py-4 ${compact ? "grid-cols-1" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
       {groups.map((g) => (
-        <div key={g.key} className="min-w-0">
-          <h5 className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wide text-muted">
-            {g.label}
-          </h5>
-          <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto pr-1">
-            {g.opts.map((o) => {
-              const on = filters[g.key].has(o.val);
-              return (
-                <button
-                  key={o.val}
-                  type="button"
-                  onClick={() => onToggle(g.key, o.val)}
-                  className={`rounded-full border px-2.5 py-1.5 text-[11.5px] font-medium whitespace-nowrap transition-colors ${
-                    on
-                      ? "border-primary bg-primary text-white"
-                      : "border-border bg-surface text-muted hover:border-primary/50 hover:text-primary"
-                  }`}
-                >
-                  {o.label}
-                </button>
-              );
-            })}
+        <fieldset key={g.key} className="min-w-0">
+          <legend className="mb-1.5 text-sm font-semibold text-ink">{g.label}</legend>
+          <div className="flex max-h-36 flex-wrap gap-1.5 overflow-y-auto p-0.5">
+            {g.opts.map((o) => (
+              <Chip key={o.val} selected={filters[g.key].has(o.val)} onClick={() => onToggle(g.key, o.val)}>
+                {o.label}
+              </Chip>
+            ))}
           </div>
-        </div>
+        </fieldset>
       ))}
     </div>
   );

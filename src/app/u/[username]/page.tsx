@@ -18,6 +18,7 @@ import { interestLabel } from "@/data/interests";
 import ProfileConnections from "@/components/social/ProfileConnections";
 import Avatar from "@/components/social/Avatar";
 import VerifiedBadge from "@/components/social/VerifiedBadge";
+import { ListSkeleton } from "@/components/ui/PageSkeleton";
 import { cardClass } from "@/components/social/controls";
 
 // Phase 26: a profile as the viewer is allowed to see it (mockup screen 3).
@@ -91,7 +92,7 @@ export default function ProfilePage() {
   const markMissing = useCallback(() => setState({ kind: "missing" }), []);
 
   if (state.kind === "loading") {
-    return <div className="mx-auto max-w-xl px-4 py-16 text-center text-sm text-muted">Loading…</div>;
+    return <div className="mx-auto w-full max-w-xl px-4 py-6"><ListSkeleton /></div>;
   }
   if (state.kind === "missing") {
     return (
@@ -124,25 +125,24 @@ export default function ProfilePage() {
   return (
     <div className="mx-auto w-full max-w-xl px-4 pt-6 pb-10">
       {isSelf && (
-        <div role="group" aria-label="Preview" className="mb-4 grid grid-cols-2 gap-2 rounded-xl bg-surface-muted p-1">
+        <div role="group" aria-label="Preview" className="segmented mb-4 grid! grid-cols-2">
           {(["self", "friend"] as const).map((p) => (
             <button
               key={p}
               type="button"
               aria-pressed={preview === p}
               onClick={() => setPreview(p)}
-              className={`min-h-10 rounded-lg text-[13px] font-bold ${preview === p ? "bg-surface text-primary shadow-sm" : "text-muted"}`}
             >
-              {p === "self" ? "As you" : "As a friend sees it"}
+              {p === "self" ? "Your view" : "Friends see"}
             </button>
           ))}
         </div>
       )}
 
       <section className="flex flex-col items-center gap-2 text-center">
-        <Avatar path={v.avatar_path} name={v.display_name} size={92} />
+        <Avatar path={v.avatar_path} name={v.display_name} size={80} />
         <div className="flex items-center gap-1.5">
-          <h1 className="text-xl font-bold">{v.display_name}</h1>
+          <h1 className="font-heading text-2xl font-semibold">{v.display_name}</h1>
           {v.verified && <VerifiedBadge />}
         </div>
         <div className="text-sm text-muted">@{v.username}</div>
@@ -151,7 +151,7 @@ export default function ProfilePage() {
 
       {isSelf && preview === "self" && (
         <div className="mt-4 grid grid-cols-2 gap-2.5">
-          <Link href="/profile/edit" className="btn btn-primary btn-md">Edit profile</Link>
+          <Link href="/profile/edit" className="btn btn-secondary btn-md">Edit profile</Link>
           <Link href="/settings/privacy" className="btn btn-secondary btn-md">Privacy</Link>
         </div>
       )}
@@ -175,7 +175,7 @@ export default function ProfilePage() {
         {facts.length > 0 && (
           <section className="flex flex-col rounded-card border border-border bg-surface px-4 py-1.5">
             {facts.map(([k, val], i) => (
-              <div key={`${k}-${i}`} className="flex min-h-11 items-center justify-between gap-4 border-b border-[#f0ece3] text-[13px] last:border-b-0">
+              <div key={`${k}-${i}`} className="flex min-h-11 items-center justify-between gap-4 border-b border-border text-[13px] last:border-b-0">
                 <span className="text-muted">{k}</span>
                 <span className="text-right font-semibold">{val}</span>
               </div>
@@ -186,7 +186,7 @@ export default function ProfilePage() {
         {nothingShared && (
           <p className="rounded-xl bg-surface-muted px-4 py-3 text-center text-sm text-muted">
             {isSelf && preview === "friend"
-              ? "Friends only see your name and username right now. Turn details on in Privacy."
+              ? "Friends see only your name and username. Turn on more in Privacy."
               : isSelf
                 ? "Add details from Edit profile."
                 : "Nothing else shared yet."}

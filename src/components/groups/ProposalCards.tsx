@@ -9,12 +9,15 @@ import { useAuthStore } from "@/lib/store/auth";
 import { useNow } from "./useNow";
 import { groupsChanged } from "./useGroupData";
 import { cardClass } from "@/components/social/controls";
+const day = (iso: string) =>
+  new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
 function ChangeDescription({ change }: { change: TripChange }) {
   return (
     <ul className="list-inside list-disc text-sm">
       {change.start_date && (
         <li>
-          Dates: {change.start_date} to {change.end_date}
+          Dates: {day(change.start_date)} to {day(change.end_date ?? change.start_date)}
         </li>
       )}
       {change.stops && (
@@ -37,7 +40,7 @@ function ChangeDescription({ change }: { change: TripChange }) {
         <li>Couples share a bed: {change.couples_share_bed ? "yes" : "no"}</li>
       )}
       {change.mixed_rooms !== undefined && (
-        <li>Mixed-gender rooms: {change.mixed_rooms ? "OK" : "no"}</li>
+        <li>Mixed-gender rooms: {change.mixed_rooms ? "yes" : "no"}</li>
       )}
     </ul>
   );
@@ -76,7 +79,7 @@ export default function ProposalCards({
     }
   }
   return (
-    <section className="space-y-3" aria-label="Suggested edits">
+    <section className="space-y-3" aria-label="Suggested changes">
       {error && (
         <p role="alert" className="text-danger">
           {error}
@@ -87,14 +90,14 @@ export default function ProposalCards({
         .map((p) => (
           <article key={p.id} className={`${cardClass} space-y-3`}>
             <div className="flex flex-wrap justify-between gap-2">
-              <h3 className="font-bold">Suggested edit · {p.status}</h3>
+              <h3 className="font-semibold">{p.status === "open" ? "Suggested change" : `Suggested change, ${p.status}`}</h3>
               <span className="text-sm text-muted">
                 {p.status === "open" ? voteTimeLeft(p.closes_at, now) : ""}
               </span>
             </div>
             <ChangeDescription change={p.change} />
             <p className="text-xs text-muted">
-              More than half of the {going} people Going must approve.
+              Needs {Math.floor(going / 2) + 1} of {going} to approve.
             </p>
             <div
               className="flex h-2 overflow-hidden rounded-full bg-primary-soft"
@@ -111,7 +114,7 @@ export default function ProposalCards({
               />
             </div>
             <p className="text-sm">
-              {p.approvals} approve · {p.rejections} reject
+              {p.approvals} for, {p.rejections} against
             </p>
             {p.status === "open" && (
               <div className="flex gap-2">

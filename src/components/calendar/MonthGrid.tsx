@@ -40,14 +40,19 @@ export default function MonthGrid({
   slots,
   placements,
   armed,
+  targetId,
   year,
+  tripName,
   onActivate,
   onDropTrip,
 }: {
   slots: Slot[];
   placements: Placements;
   armed: boolean;
+  /** The weekend waiting for a trip from the list. */
+  targetId: string | null;
   year: number;
+  tripName: (tripId: string) => string;
   onActivate: (slotId: string) => void;
   onDropTrip: (slotId: string, tripId: string) => void;
 }) {
@@ -64,51 +69,55 @@ export default function MonthGrid({
         ];
 
         return (
-          <div key={m} className="rounded-card border border-border bg-surface p-3.5">
-            <h3 className="text-center font-heading text-sm font-semibold text-ink">
+          <section key={m} className="rounded-card border border-border bg-surface p-3.5">
+            <h3 className="text-sm font-semibold text-ink">
               {MONTH_NAMES[m - 1]} {year}
             </h3>
             <div className="mt-2 grid grid-cols-7 gap-1">
               {DOW.map((d) => (
-                <div key={d} className="pb-1 text-center text-[9.5px] font-bold text-muted">
-                  {d}
-                </div>
+                <div key={d} className="pb-1 text-center text-xs text-muted">{d[0]}</div>
               ))}
               {cells.map((d, i) => {
                 if (d === null) return <div key={i} />;
                 const slot = slotForDate(slots, year, m, d);
-                const filled = slot ? (placements[slot.id]?.stops.length ?? 0) > 0 : false;
+                if (!slot) {
+                  return (
+                    <div key={i} className="flex aspect-square items-center justify-center text-xs text-muted">{d}</div>
+                  );
+                }
+                const names = (placements[slot.id]?.stops ?? []).map((st) => tripName(st.tripId)).join(", ");
+                // One tab stop per weekend: its first day in this month.
+                const first = d === 1 || slotForDate(slots, year, m, d - 1)?.id !== slot.id;
                 return (
-                  <div
+                  <button
                     key={i}
-                    onDragOver={slot ? (e) => e.preventDefault() : undefined}
-                    onDrop={
-                      slot
-                        ? (e) => {
-                            e.preventDefault();
-                            const tripId = e.dataTransfer.getData("text/trip-id");
-                            if (tripId) onDropTrip(slot.id, tripId);
-                          }
-                        : undefined
-                    }
-                    onClick={slot ? () => onActivate(slot.id) : undefined}
-                    title={slot ? `${slot.label} — ${slot.date}` : undefined}
-                    className={`flex aspect-square items-center justify-center rounded-md text-[10.5px] ${
-                      slot
-                        ? filled
-                          ? "cursor-pointer bg-primary font-bold text-white"
+                    type="button"
+                    tabIndex={first ? 0 : -1}
+                    title={`${slot.label}, ${slot.date}${names ? `: ${names}` : ""}`}
+                    aria-label={`${MONTH_NAMES[m - 1]} ${d}, ${slot.label}: ${names || "free"}`}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const tripId = e.dataTransfer.getData("text/trip-id");
+                      if (tripId) onDropTrip(slot.id, tripId);
+                    }}
+                    onClick={() => onActivate(slot.id)}
+                    className={`flex aspect-square items-center justify-center rounded-md text-xs font-semibold ${
+                      names
+                        ? "bg-primary text-white hover:bg-primary-hover"
+                        : slot.id === targetId
+                          ? "border-2 border-primary bg-primary-soft text-primary"
                           : armed
-                            ? "cursor-pointer border border-dashed border-primary text-primary"
-                            : "cursor-pointer border border-dashed border-border text-ink hover:border-primary/50"
-                        : "bg-surface-muted/60 text-muted"
+                            ? "border border-primary bg-primary-soft text-primary"
+                            : "border border-border-strong text-ink hover:border-primary hover:bg-primary-soft"
                     }`}
                   >
                     {d}
-                  </div>
+                  </button>
                 );
               })}
             </div>
-          </div>
+          </section>
         );
       })}
     </div>

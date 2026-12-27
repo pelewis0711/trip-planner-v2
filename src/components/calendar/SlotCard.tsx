@@ -9,22 +9,15 @@ import { slotWarnings } from "@/lib/calc/warnings";
 import { usePlanStore } from "@/lib/store/plan";
 import { formatMoney } from "@/lib/calc/currency";
 import TripPhoto from "@/components/TripPhoto";
+import Icon from "@/components/ui/Icon";
 
-const KIND_STYLE: Record<string, string> = {
-  weekend: "border-border",
-  special: "border-warning/50",
-  break: "border-warning/50",
-  post: "border-success/50",
-};
-
-// a fixed, non-leap placeholder year -- Slot dates are month/day only (no
-// year), so <input type="date"> just needs *some* real calendar year to
-// render a picker; the year is discarded the moment a date is picked.
-const PICKER_YEAR = 2001;
-const toDateValue = (md: [number, number]) => `${PICKER_YEAR}-${String(md[0]).padStart(2, "0")}-${String(md[1]).padStart(2, "0")}`;
-const fromDateValue = (v: string): [number, number] => {
+// A Slot is a month and day with no year; date inputs need one, so the plan's
+// own semester year is shown and dropped again when a date is picked.
+const toDateValue = (year: number, md: [number, number]) =>
+  `${year}-${String(md[0]).padStart(2, "0")}-${String(md[1]).padStart(2, "0")}`;
+const fromDateValue = (v: string): [number, number] | null => {
   const [, m, d] = v.split("-").map(Number);
-  return [m, d];
+  return m && d ? [m, d] : null;
 };
 
 export default function SlotCard({
@@ -33,7 +26,9 @@ export default function SlotCard({
   ctx,
   travelers,
   armed,
+  targeted,
   editMode,
+  year,
   onActivate,
   onDropTrip,
   onEdit,
@@ -48,7 +43,10 @@ export default function SlotCard({
   ctx: PlannerCtx;
   travelers: number;
   armed: boolean;
+  /** This weekend is waiting for a trip to be picked from the list. */
+  targeted?: boolean;
   editMode?: boolean;
+  year: number;
   onActivate: () => void;
   onDropTrip: (tripId: string) => void;
   onEdit: () => void;
@@ -68,53 +66,65 @@ export default function SlotCard({
   const currency = usePlanStore((s) => s.defaultCurrency);
 
   if (editMode) {
+    const startValue = toDateValue(year, slot.s);
+    const endValue = toDateValue(year, slot.e);
     return (
-      <div className={`rounded-card border-2 border-dashed bg-surface-muted p-3.5 ${KIND_STYLE[slot.kind] ?? "border-border"}`}>
+      <div className="space-y-2 rounded-card border border-border bg-surface p-3.5">
         <div className="flex items-center gap-2">
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
             onBlur={() => onRename?.(label)}
-            className="min-w-0 flex-1 rounded-md border border-border bg-surface px-2 py-1 text-sm font-semibold text-ink"
+            aria-label={`Name of ${slot.label}`}
+            className="field field-sm min-w-0 flex-1 font-semibold"
           />
           <button
             type="button"
             onClick={() => {
-              if (hasStops && !confirm(`"${slot.label}" has ${stops.length} trip(s) placed — delete it anyway?`)) return;
+              if (hasStops && !confirm(`"${slot.label}" has ${stops.length} trip${stops.length > 1 ? "s" : ""} planned. Delete it anyway?`)) return;
               onDelete?.();
             }}
-            className="shrink-0 rounded-md bg-danger/10 px-2 py-1 text-xs font-bold text-danger hover:bg-danger/20"
+            className="btn btn-danger btn-sm"
             aria-label={`Delete ${slot.label}`}
           >
-            ✕
+            Delete
           </button>
         </div>
-        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-muted">
+        <div className="grid grid-cols-2 gap-2">
           <input
             type="date"
-            defaultValue={toDateValue(slot.s)}
-            onChange={(e) => onUpdateDates?.(fromDateValue(e.target.value), slot.e)}
-            className="rounded-md border border-border bg-surface px-1.5 py-1 text-ink"
+            aria-label={`${slot.label} starts`}
+            defaultValue={startValue}
+            onChange={(e) => {
+              const d = fromDateValue(e.target.value);
+              if (d) onUpdateDates?.(d, slot.e);
+            }}
+            className="field field-sm min-w-0"
           />
-          <span>–</span>
           <input
             type="date"
-            defaultValue={toDateValue(slot.e)}
-            onChange={(e) => onUpdateDates?.(slot.s, fromDateValue(e.target.value))}
-            className="rounded-md border border-border bg-surface px-1.5 py-1 text-ink"
+            aria-label={`${slot.label} ends`}
+            defaultValue={endValue}
+            onChange={(e) => {
+              const d = fromDateValue(e.target.value);
+              if (d) onUpdateDates?.(slot.s, d);
+            }}
+            className="field field-sm min-w-0"
           />
         </div>
         <input
           value={note}
           onChange={(e) => setNote(e.target.value)}
           onBlur={() => onUpdateNote?.(note)}
-          placeholder="Add a note (e.g. a reminder for yourself)…"
-          className="mt-2 w-full rounded-md border border-border bg-surface px-2 py-1 text-[11px] text-ink placeholder:text-muted"
+          placeholder="Note"
+          aria-label={`Note for ${slot.label}`}
+          className="field field-sm w-full"
         />
       </div>
     );
   }
 
+  const waiting = armed || targeted;
   return (
     <div
       onDragOver={(e) => e.preventDefault()}
@@ -123,93 +133,75 @@ export default function SlotCard({
         const tripId = e.dataTransfer.getData("text/trip-id");
         if (tripId) onDropTrip(tripId);
       }}
-      onClick={armed ? onActivate : undefined}
-      className={`rounded-card border-2 border-dashed p-3.5 transition-colors ${
-        KIND_STYLE[slot.kind] ?? "border-border"
-      } ${armed ? "cursor-pointer border-primary bg-primary-soft" : "bg-surface"}`}
+      className={`flex flex-col rounded-card border p-3.5 ${
+        waiting ? "border-primary bg-primary-soft" : hasStops ? "border-border bg-surface" : "border-dashed border-border-strong"
+      }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="text-sm font-semibold text-ink">{slot.label}</div>
-          <div className="text-[11px] text-muted">{slot.date}</div>
+          <h3 className="text-sm font-semibold text-ink">{slot.label}</h3>
+          <p className="text-sm text-muted">{slot.date}</p>
         </div>
         {costs && (
-          <span className="shrink-0 text-right text-sm font-extrabold text-accent">
+          <p className="shrink-0 text-right text-sm font-semibold text-ink tabular-nums">
             {formatMoney(costs.total, currency)}
             {travelers > 1 && (
-              <span className="block text-[10px] font-normal text-muted">
-                {formatMoney(costs.total * travelers, currency)} · 👥{travelers}
+              <span className="block text-xs font-normal text-muted">
+                {formatMoney(costs.total * travelers, currency)} for {travelers}
               </span>
             )}
-          </span>
+          </p>
         )}
       </div>
-      {slot.note && <div className="mt-1 text-[10.5px] text-warning">📝 {slot.note}</div>}
+      {slot.note && <p className="mt-1 text-sm text-ink">{slot.note}</p>}
 
-      {hasStops ? (
-        <div className="mt-2.5 space-y-1.5">
+      {hasStops && (
+        <ul className="mt-2.5 space-y-1">
           {stops.map((st, i) => {
             const t = ctx.tripOf(st.tripId);
             return (
-              <div
-                key={i}
-                className="flex items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted px-2.5 py-1.5"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  {t && <TripPhoto tripId={t.id} name={t.n} country={t.c} ratio="aspect-square" className="w-8 shrink-0" />}
-                  <span className="min-w-0 truncate text-xs font-medium text-ink">
-                    {t?.n ?? "?"}{" "}
-                    <span className="text-muted">
-                      {st.nights === 0 ? "day" : `${st.nights}n`}
-                    </span>
-                  </span>
-                </span>
+              <li key={i} className="flex items-center gap-2.5">
+                {t && <TripPhoto tripId={t.id} name={t.n} country={t.c} ratio="aspect-square" className="w-9 shrink-0 rounded-lg!" sizes="36px" />}
+                <button type="button" onClick={onEdit} className="min-h-9 min-w-0 flex-1 truncate text-left text-sm text-ink hover:underline">
+                  <span className="font-medium">{t?.n ?? "?"}</span>{" "}
+                  <span className="text-muted">{st.nights === 0 ? "day trip" : `${st.nights} night${st.nights > 1 ? "s" : ""}`}</span>
+                </button>
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onRemoveStop(i);
-                  }}
-                  className="shrink-0 rounded-md bg-danger/10 px-1.5 py-0.5 text-[11px] font-bold text-danger hover:bg-danger/20"
-                  aria-label={`Remove ${t?.n}`}
+                  onClick={() => onRemoveStop(i)}
+                  className="btn btn-quiet btn-icon -mr-2 text-muted! hover:text-danger!"
+                  aria-label={`Remove ${t?.n} from ${slot.label}`}
                 >
-                  ✕
+                  <Icon name="close" />
                 </button>
-              </div>
+              </li>
             );
           })}
-          {warnings.length > 0 && (
-            <div className="space-y-0.5 pt-0.5">
-              {warnings.map((w, i) => (
-                <div
-                  key={i}
-                  className={`text-[10.5px] leading-snug ${w.lv === "red" ? "text-danger" : "text-warning"}`}
-                >
-                  {w.lv === "red" ? "⚠" : "◔"} {w.msg}
-                </div>
-              ))}
-            </div>
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onEdit();
-            }}
-            className="btn btn-secondary btn-sm mt-1 w-full"
-          >
-            Edit
-          </button>
-        </div>
-      ) : (
-        <div
-          className={`mt-3 rounded-lg border border-dashed py-4 text-center text-[11.5px] font-medium ${
-            armed ? "border-primary text-primary" : "border-border text-muted"
-          }`}
-        >
-          {armed ? "Tap to add here" : "Drag a trip here, or arm one in the tray"}
-        </div>
+        </ul>
       )}
+      {warnings.length > 0 && (
+        <ul className="mt-1.5 space-y-0.5">
+          {warnings.map((w, i) => (
+            <li key={i} className={`text-xs leading-snug ${w.lv === "red" ? "text-danger" : "text-warning"}`}>
+              {w.msg}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="mt-auto flex gap-2 pt-3">
+        {armed ? (
+          <button type="button" onClick={onActivate} className="btn btn-primary btn-sm flex-1">Add here</button>
+        ) : hasStops ? (
+          <>
+            <button type="button" onClick={onEdit} className="btn btn-secondary btn-sm flex-1" aria-label={`Edit ${slot.label}`}>Edit</button>
+            <button type="button" onClick={onActivate} aria-pressed={targeted} className="btn btn-quiet btn-sm" aria-label={`Add another city to ${slot.label}`}>Add city</button>
+          </>
+        ) : (
+          <button type="button" onClick={onActivate} aria-pressed={targeted} className="btn btn-quiet btn-sm -ml-3" aria-label={`Add a trip to ${slot.label}`}>
+            <Icon name="plus" size={14} /> {targeted ? "Pick from the list" : "Add trip"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

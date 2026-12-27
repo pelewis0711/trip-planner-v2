@@ -51,7 +51,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
 
   if (status === "loading") return <Centered>Loading shared plan…</Centered>;
   if (status === "not-found" || !plan) {
-    return <Centered>This share link isn&apos;t valid anymore — ask for a fresh one.</Centered>;
+    return <Centered>This link no longer works. Ask for a new one.</Centered>;
   }
 
   const isCollabLink = plan.shareCollabToken === token;
@@ -69,7 +69,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
     const joined = await joinPlanAsCollaborator(supabase, token);
     setJoining(false);
     if (!joined) {
-      alert("Couldn't join this plan — try again in a moment.");
+      alert("Couldn't join this plan. Try again in a moment.");
       return;
     }
     usePlanStore.getState().setUserId(user.id);
@@ -88,29 +88,17 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
       <div className="rounded-card border border-border bg-surface p-5">
-        <div className="text-xs font-semibold tracking-wide text-primary uppercase">
-          {isCollabLink ? "Shared to collaborate" : "Shared to view"}
-        </div>
-        <h2 className="mt-1 font-heading text-xl font-semibold text-ink">{plan.name}</h2>
-        <p className="mt-1 text-sm text-muted">
-          {ownerEmail ? `Shared by ${ownerEmail} · ` : ""}Home base: {plan.home}
+        <h1 className="font-heading text-2xl font-semibold text-ink">{plan.name}</h1>
+        <p className="mt-0.5 text-sm text-muted">
+          {[ownerEmail && `Shared by ${ownerEmail}`, plan.home && `from ${plan.home}`, isCollabLink ? "you can edit" : "view only"].filter(Boolean).join(" · ")}
         </p>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {(
-            [
-              ["Trips", String(g.count), "text-ink"],
-              ["Nights away", String(g.nights), "text-ink"],
-              ["Subtotal", money(g.total), "text-accent"],
-              ["Per night", g.nights ? money(g.total / g.nights) : "—", "text-ink"],
-            ] as const
-          ).map(([label, val, cls]) => (
-            <div key={label} className="rounded-xl border border-border bg-surface-muted p-3 text-center">
-              <b className={`block text-lg font-extrabold ${cls}`}>{val}</b>
-              <span className="text-[11px] text-muted">{label}</span>
-            </div>
-          ))}
-        </div>
+        <p className="mt-3 text-xl font-semibold text-ink tabular-nums">
+          {money(g.total)}
+          <span className="ml-2 text-sm font-normal text-muted">
+            per person, {g.count} trip{g.count === 1 ? "" : "s"}, {g.nights} night{g.nights === 1 ? "" : "s"}
+          </span>
+        </p>
 
         <div className="mt-4 flex flex-wrap gap-2">
           {isCollabLink && (
@@ -120,17 +108,17 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
                 : authLoading
                   ? "Checking sign-in…"
                   : user
-                    ? "Join to edit together"
-                    : "Sign in to join & edit"}
+                    ? "Edit together"
+                    : "Sign in to edit together"}
             </button>
           )}
-          <button type="button" onClick={handleAddToCompare} className="btn btn-secondary btn-lg">
-            {user || authLoading ? "Add to my Compare (view only)" : "Sign in to add to my Compare"}
+          <button type="button" onClick={handleAddToCompare} className={`btn btn-lg ${isCollabLink ? "btn-secondary" : "btn-primary"}`}>
+            {user || authLoading ? "Compare with my plan" : "Sign in to compare with my plan"}
           </button>
         </div>
       </div>
 
-      <h3 className="mt-6 mb-3 font-heading text-sm font-semibold text-ink">Schedule</h3>
+      <h2 className="mt-6 mb-2 font-heading text-lg font-semibold text-ink">Trips</h2>
       <div className="space-y-2">
         {slots.length ? (
           slots.map((s) => (
@@ -142,7 +130,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
             </div>
           ))
         ) : (
-          <div className="text-sm text-muted">No trips scheduled yet.</div>
+          <div className="text-sm text-muted">No trips planned yet.</div>
         )}
       </div>
     </div>

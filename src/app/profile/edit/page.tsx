@@ -31,7 +31,8 @@ import {
 import { PERSONAL_INTERESTS, TRAVEL_INTERESTS } from "@/data/interests";
 import { AvatarError, resizeAvatar } from "@/lib/social/avatar";
 import Avatar from "@/components/social/Avatar";
-import { Chip, Segmented, cardClass, inputClass, labelClass } from "@/components/social/controls";
+import Chip from "@/components/ui/Chip";
+import { Segmented, cardClass, inputClass, labelClass } from "@/components/social/controls";
 
 // Phase 26: create or edit your social profile (mockup screen 1). First visit
 // is "Create your profile", which needs the 18+ confirmation; host city and
@@ -226,7 +227,7 @@ export default function EditProfilePage() {
 
         <Link
           href="/settings/privacy"
-          className="flex min-h-14 items-center gap-3 rounded-[14px] bg-primary-soft px-3.5 text-primary"
+          className="flex min-h-14 items-center gap-3 rounded-card bg-primary-soft px-3.5 text-primary"
         >
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <rect x="5" y="11" width="14" height="10" rx="2" />
@@ -242,7 +243,7 @@ export default function EditProfilePage() {
         </Link>
 
         <section className={`${cardClass} flex flex-col gap-3.5`}>
-          <h2 className="text-[15px] font-bold">Basics</h2>
+          <h2 className="text-base font-semibold">Basics</h2>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
               <label htmlFor="f-name" className={labelClass}>Name</label>
@@ -298,7 +299,7 @@ export default function EditProfilePage() {
         </section>
 
         <section className={`${cardClass} flex flex-col gap-3.5`}>
-          <h2 className="text-[15px] font-bold">Study abroad</h2>
+          <h2 className="text-base font-semibold">Study abroad</h2>
           <TextField id="f-city" label="Host city" value={draft.host_city} max={LIMITS.shortText} onChange={(v) => set("host_city", v)} error={err("host_city")} />
           <TextField id="f-host" label="Host university" value={draft.host_university} max={LIMITS.longText} placeholder="Where you're studying abroad" onChange={(v) => set("host_university", v)} error={err("host_university")} />
           <TextField id="f-prog" label="Program or provider" value={draft.program} max={LIMITS.longText} placeholder="e.g. CEA, CIEE, direct exchange" onChange={(v) => set("program", v)} error={err("program")} />
@@ -349,7 +350,7 @@ export default function EditProfilePage() {
 
         <section className={`${cardClass} flex flex-col gap-3`}>
           <div className="flex items-baseline justify-between">
-            <label htmlFor="f-bio" className="text-[15px] font-bold">Bio</label>
+            <label htmlFor="f-bio" className="text-base font-semibold">Bio</label>
             <span className="text-xs text-muted">{draft.bio.length} / {LIMITS.bio}</span>
           </div>
           <textarea
@@ -357,7 +358,7 @@ export default function EditProfilePage() {
             rows={4}
             maxLength={LIMITS.bio}
             placeholder="Who you are, how you like to travel, what you want in a travel crew"
-            className="w-full resize-none rounded-xl border border-border bg-[#fbfaf6] px-3.5 py-3 text-[15px] leading-snug text-ink placeholder:text-muted focus:border-primary focus:outline-none"
+            className="w-full resize-none rounded-xl border border-border bg-surface px-3.5 py-3 text-[15px] leading-snug text-ink placeholder:text-muted focus:border-primary focus:outline-none"
             value={draft.bio}
             onChange={(e) => set("bio", e.target.value)}
           />
@@ -378,7 +379,7 @@ export default function EditProfilePage() {
             ))}
             {draft.custom_details.length < LIMITS.customDetails && (
               <button type="button" onClick={() => set("custom_details", [...draft.custom_details, { label: "", value: "" }])}
-                className="h-11 rounded-xl border border-dashed border-[#b9b2a3] text-[13px] font-semibold text-ink hover:border-primary">
+                className="h-11 rounded-xl border border-dashed border-border-strong text-[13px] font-semibold text-ink hover:border-primary">
                 + Add your own detail
               </button>
             )}
@@ -460,7 +461,7 @@ function InterestSection({
   return (
     <section className={`${cardClass} flex flex-col gap-3`}>
       <div className="flex items-baseline justify-between">
-        <h2 className="text-[15px] font-bold">{title}</h2>
+        <h2 className="text-base font-semibold">{title}</h2>
         <span className="text-xs text-muted">{picked.length} picked</span>
       </div>
       <div className="flex flex-wrap gap-2">

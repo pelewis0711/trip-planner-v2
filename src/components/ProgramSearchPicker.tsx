@@ -28,54 +28,43 @@ export default function ProgramSearchPicker({
   }
 
   return (
-    <div className="space-y-1.5">
-      <label className="text-xs font-semibold text-ink">Search your program or university</label>
-      <input
-        type="text"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="e.g. CEA CAPA Prague, Trinity College Dublin…"
-        className="w-full max-w-sm rounded-md border border-border bg-surface-muted px-3 py-1.5 text-sm text-ink placeholder:text-muted"
-      />
+    <div className="text-sm">
+      <label className="block text-ink">
+        Fill dates from your program or university
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="e.g. CIEE Prague"
+          className="field mt-1 w-full"
+        />
+      </label>
       {query.trim() && (
-        <div className="max-w-sm space-y-0.5 rounded-md border border-border bg-surface p-1.5">
+        <div className="mt-1 rounded-lg border border-border bg-surface p-1">
           {results.length ? (
             results.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => handlePick(p)}
-                className="block w-full rounded-md px-2 py-1.5 text-left text-xs hover:bg-primary-soft"
-              >
-                <span className="font-semibold text-ink">{p.name}</span>{" "}
+              <button key={p.id} type="button" onClick={() => handlePick(p)} className="block min-h-10 w-full rounded-md px-2.5 py-1.5 text-left hover:bg-primary-soft">
+                <span className="font-medium text-ink">{p.name}</span>{" "}
                 <span className="text-muted">
-                  · {p.city}, {p.country} · {p.term}
+                  {p.city}, {p.term}
                 </span>
               </button>
             ))
           ) : (
-            <p className="px-2 py-1.5 text-xs text-muted">No match — enter dates manually below.</p>
+            <p className="px-2.5 py-2 text-muted">Not listed. Enter your dates below.</p>
           )}
         </div>
       )}
-      <p className="text-[11px] text-muted">My program isn&apos;t listed — that&apos;s fine, just edit the dates directly below.</p>
-
       {applied && (
-        <div className="rounded-md border border-primary/30 bg-primary-soft px-3 py-2 text-xs text-ink">
-          <p>
-            ✓ Auto-filled from <b>{applied.name}</b> ({applied.term})
-            {applied.sourceUrl && (
-              <>
-                {" "}
-                —{" "}
-                <a href={applied.sourceUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary underline">
-                  source
-                </a>
-              </>
-            )}
-          </p>
-          <p className="mt-0.5 text-muted">{applied.verifyNote}</p>
-        </div>
+        <p role="status" className="mt-1.5 text-muted">
+          <span className="text-ink">Filled in from {applied.name}, {applied.term}.</span> Dates can change, so check them with your program
+          {applied.sourceUrl && (
+            <>
+              {" "}(<a href={applied.sourceUrl} target="_blank" rel="noopener noreferrer" className="link">source</a>)
+            </>
+          )}
+          .
+        </p>
       )}
     </div>
   );

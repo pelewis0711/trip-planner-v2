@@ -133,19 +133,13 @@ interface PlanStoreState {
   defaultStudyingInEurope: boolean;
   defaultCurrency: Currency;
 
-  // Phase 7: one-time "food pricing was fixed" banner -- global, not
-  // per-plan, since it's about the app's math changing, not any one plan.
-  foodFixNoticeSeen: boolean;
-  dismissFoodFixNotice: () => void;
-
   // Phase 9 step 3: dismissible "set up your trip" banner shown to
-  // anonymous visitors with no home chosen yet -- global, not per-plan,
-  // same shape as foodFixNoticeSeen above.
+  // anonymous visitors with no home chosen yet -- global, not per-plan.
   setupPromptDismissed: boolean;
   dismissSetupPrompt: () => void;
 
   // Phase 11: one-time "Got it" ack for the wizard's brief privacy mention --
-  // global, not per-plan, same shape as foodFixNoticeSeen/setupPromptDismissed.
+  // global, not per-plan, same shape as setupPromptDismissed.
   privacyNoticeSeen: boolean;
   dismissPrivacyNotice: () => void;
 
@@ -350,7 +344,6 @@ export const usePlanStore = create<PlanStoreState>()(
       defaultSlots: [],
       defaultStudyingInEurope: true,
       defaultCurrency: "USD",
-      foodFixNoticeSeen: false,
       setupPromptDismissed: false,
       privacyNoticeSeen: false,
 
@@ -765,7 +758,6 @@ export const usePlanStore = create<PlanStoreState>()(
           };
         }),
 
-      dismissFoodFixNotice: () => set({ foodFixNoticeSeen: true }),
       dismissSetupPrompt: () => set({ setupPromptDismissed: true }),
       dismissPrivacyNotice: () => set({ privacyNoticeSeen: true }),
     }),
@@ -782,7 +774,6 @@ export const usePlanStore = create<PlanStoreState>()(
         defaultSlots: state.defaultSlots,
         defaultStudyingInEurope: state.defaultStudyingInEurope,
         defaultCurrency: state.defaultCurrency,
-        foodFixNoticeSeen: state.foodFixNoticeSeen,
         setupPromptDismissed: state.setupPromptDismissed,
         privacyNoticeSeen: state.privacyNoticeSeen,
       }),

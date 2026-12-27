@@ -50,7 +50,7 @@ export default function Avatar({
         src={src}
         alt=""
         style={style}
-        className="shrink-0 rounded-full border-[3px] border-surface object-cover shadow-[0_2px_10px_rgba(35,57,45,0.12)]"
+        className="shrink-0 rounded-full object-cover"
       />
     );
   }
@@ -58,7 +58,7 @@ export default function Avatar({
     <span
       aria-hidden="true"
       style={style}
-      className="flex shrink-0 items-center justify-center rounded-full border-[3px] border-surface bg-primary-soft font-heading font-semibold text-primary shadow-[0_2px_10px_rgba(35,57,45,0.12)]"
+      className="flex shrink-0 items-center justify-center rounded-full bg-primary-soft font-heading font-semibold text-primary"
     >
       {initials(name)}
     </span>

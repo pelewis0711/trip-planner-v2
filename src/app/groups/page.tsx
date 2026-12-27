@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { groupRpc } from "@/lib/supabase/groups";
 import { useGroupData, groupsChanged } from "@/components/groups/useGroupData";
-import { cardClass, inputClass } from "@/components/social/controls";
+import PageHeader from "@/components/ui/PageHeader";
+import { ListSkeleton } from "@/components/ui/PageSkeleton";
+import { inputClass } from "@/components/social/controls";
 import CreateWeekend from "@/components/groups/CreateWeekend";
 import type { TripSummary } from "@/lib/social/groups";
 import { weekendLabel } from "@/lib/social/friends";
@@ -33,93 +35,75 @@ export default function GroupsPage() {
       setBusy(false);
     }
   }
+  const going = { going: "Going", maybe: "Maybe", out: "Not going" } as Record<string, string>;
   return (
-    <main className="mx-auto max-w-2xl space-y-4 px-4 py-6">
-      <Link href="/messages" className="btn btn-ghost btn-md">
-        ← Messages
-      </Link>
-      <h1 className="font-heading text-3xl">Your groups</h1>
-      <p className="text-muted">
-        Keep a General chat and plan weekends together, with up to 10 people.
-      </p>
-      <form
-        className={`${cardClass} space-y-3`}
-        onSubmit={(e) => {
-          e.preventDefault();
-          void create();
-        }}
-      >
-        <label className="block text-sm font-semibold">
-          New group name
+    <div className="mx-auto w-full max-w-2xl px-4 py-6">
+      <PageHeader title="Groups and weekends" back={<Link href="/messages" className="link">Messages</Link>} />
+
+      <section className="mt-5">
+        <h2 className="font-heading text-lg font-semibold">Weekends</h2>
+        {trips.error && <p role="alert" className="text-danger">{trips.error}</p>}
+        {!trips.loaded && <div className="mt-2"><ListSkeleton rows={1} /></div>}
+        {!!trips.data?.length && (
+          <ul className="mt-2 divide-y divide-border rounded-card border border-border bg-surface">
+            {trips.data.map((t) => (
+              <li key={t.id}>
+                <Link href={`/weekends/${t.id}`} className="flex min-h-14 items-center justify-between gap-3 px-4 py-2 hover:bg-primary-soft">
+                  <span>
+                    <span className="block font-semibold">{t.title}</span>
+                    <span className="block text-sm text-muted">{weekendLabel(t)}</span>
+                  </span>
+                  <span className="text-sm text-muted">{going[t.my_status ?? ""] ?? ""}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-3">
+          {weekend ? (
+            <CreateWeekend onCancel={() => setWeekend(false)} />
+          ) : (
+            <button className="btn btn-secondary btn-md" onClick={() => setWeekend(true)}>Plan a weekend</button>
+          )}
+        </div>
+      </section>
+
+      <section className="mt-8">
+        <h2 className="font-heading text-lg font-semibold">Groups</h2>
+        <p className="text-sm text-muted">Up to 10 people, with a shared chat.</p>
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        {!loaded && <div className="mt-2"><ListSkeleton rows={1} /></div>}
+        {!!data?.length && (
+          <ul className="mt-2 divide-y divide-border rounded-card border border-border bg-surface">
+            {data.map((g) => (
+              <li key={g.id}>
+                <Link href={`/groups/${g.id}`} className="flex min-h-12 items-center px-4 font-semibold hover:bg-primary-soft">{g.name}</Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        <form
+          className="mt-3 flex flex-wrap gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void create();
+          }}
+        >
           <input
             required
             maxLength={100}
-            className={inputClass}
-            placeholder="Prague weekend crew"
+            aria-label="New group name"
+            className={`${inputClass} min-w-0 flex-1 basis-48`}
+            placeholder="New group name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-        </label>
-        <button
-          disabled={busy || !name.trim()}
-          className="btn btn-primary btn-md"
-        >
-          {busy ? "Creating…" : "Create group"}
-        </button>
-        {failure && (
-          <p role="alert" className="text-danger">
-            {failure}
-          </p>
-        )}
-      </form>
-      {error && (
-        <p role="alert" className="text-danger">
-          {error}
-        </p>
-      )}
-      {!loaded && <p role="status">Loading groups…</p>}
-      {data?.map((g) => (
-        <Link
-          key={g.id}
-          href={`/groups/${g.id}`}
-          className={`${cardClass} block min-h-11 font-bold`}
-        >
-          {g.name} →
-        </Link>
-      ))}
-      <h2 className="font-heading text-2xl">Your weekends</h2>
-      {trips.error && (
-        <p role="alert" className="text-danger">
-          {trips.error}
-        </p>
-      )}
-      {trips.data?.map((t) => (
-        <Link
-          key={t.id}
-          href={`/weekends/${t.id}`}
-          className={`${cardClass} block`}
-        >
-          <strong>{t.title}</strong>
-          <p className="text-sm text-muted">
-            {weekendLabel(t)} ·{" "}
-            {t.my_status === "out" ? "Not going" : t.my_status}
-          </p>
-        </Link>
-      ))}
-      {weekend ? (
-        <CreateWeekend onCancel={() => setWeekend(false)} />
-      ) : (
-        <button
-          className="btn btn-secondary btn-md"
-          onClick={() => setWeekend(true)}
-        >
-          New standalone weekend
-        </button>
-      )}
-      <p className="text-sm text-muted">
-        To start a weekend with available friends, use Who&apos;s free on
-        Friends.
-      </p>
-    </main>
+          <button disabled={busy || !name.trim()} className="btn btn-secondary btn-md">
+            {busy ? "Creating…" : "Create group"}
+          </button>
+        </form>
+        {failure && <p role="alert" className="mt-2 text-danger">{failure}</p>}
+      </section>
+    </div>
   );
 }

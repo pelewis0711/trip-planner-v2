@@ -4,7 +4,7 @@
 // the Highlights/Balanced/Everything/None presets. Used once per stop in the
 // slot editor (EditModal) and once in the catalog's trip detail sheet.
 //
-// Layout: a "Your plan" tray (picks, running total, must-do shortcut), then a
+// Layout: the picks with their running total and a must-do shortcut, then a
 // collapsible list with search, quick filters, category chips and a sort.
 // The search/filter logic lives in src/lib/activityBrowser.ts.
 import { useMemo, useState } from "react";
@@ -22,6 +22,7 @@ import {
   queryItems,
   type BrowserQuery,
 } from "@/lib/activityBrowser";
+import Icon from "@/components/ui/Icon";
 import { ActivityRow, QueryControls } from "./parts";
 
 export default function ActivityBrowser({
@@ -31,9 +32,6 @@ export default function ActivityBrowser({
   onAddMany,
   currency,
   defaultOpen = true,
-  range,
-  current,
-  currentLabel = "Current",
 }: {
   trip: Trip;
   /** The stop's picked activity ids (old position-based picks are read too). */
@@ -43,10 +41,6 @@ export default function ActivityBrowser({
   currency: Currency;
   /** Start with the list open. A weekend with several cities starts closed. */
   defaultOpen?: boolean;
-  range?: { floor: number; ceiling: number };
-  /** Per-person total with the current picks. */
-  current?: number;
-  currentLabel?: string;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const pickedList = useMemo(() => pickedActivities(trip, picked), [trip, picked]);
@@ -57,67 +51,46 @@ export default function ActivityBrowser({
   if (trip.a.length === 0) return null;
 
   return (
-    <div className="mt-3 rounded-lg border border-border bg-surface p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h5 className="text-[10.5px] font-semibold uppercase tracking-wide text-muted">🎟️ Your activities</h5>
-        <span className="text-[11.5px] text-muted">
-          {pickedList.length === 0
-            ? "None picked yet"
-            : `${pickedList.length} picked · ${formatMoney(activityTotal, currency)} per person`}
-        </span>
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <h3 className="text-sm font-semibold text-ink">
+          Activities
+          <span className="ml-2 font-normal text-muted">
+            {pickedList.length === 0 ? "none picked" : `${pickedList.length} picked, ${formatMoney(activityTotal, currency)}`}
+          </span>
+        </h3>
+        <div className="flex flex-wrap gap-1">
+          {missingMustDos.length > 0 && (
+            <button type="button" onClick={() => onAddMany(missingMustDos)} className="btn btn-quiet btn-sm">
+              Add {missingMustDos.length} must-do{missingMustDos.length > 1 ? "s" : ""}
+            </button>
+          )}
+          <button type="button" onClick={() => setOpen((o) => !o)} className="btn btn-secondary btn-sm" aria-expanded={open}>
+            {open ? "Hide list" : `Browse all ${trip.a.length}`}
+          </button>
+        </div>
       </div>
 
-      {(range || current !== undefined) && (
-        <div className="mt-1 flex flex-wrap gap-x-3 text-[11.5px]">
-          {range && (
-            <span>
-              <span className="text-muted">Range </span>
-              <span className="font-semibold text-ink">
-                {formatMoney(range.floor, currency)}–{formatMoney(range.ceiling, currency)}
-              </span>
-            </span>
-          )}
-          {current !== undefined && (
-            <span>
-              <span className="text-muted">{currentLabel} </span>
-              <span className="font-semibold text-accent">{formatMoney(current, currency)}</span>
-            </span>
-          )}
-        </div>
-      )}
-
       {pickedList.length > 0 && (
-        <ul className="mt-2 space-y-1">
+        <ul className="mt-1.5 flex flex-wrap gap-1.5">
           {pickedList.map((p) => (
-            <li key={p.id} className="flex items-center gap-2 rounded-md bg-primary-soft px-2 py-1 text-xs">
-              <span className={`min-w-0 flex-1 ${p.listed ? "text-ink" : "italic text-muted"}`}>
+            <li key={p.id} className="inline-flex max-w-full items-center rounded-full bg-primary-soft pl-3 text-sm text-ink">
+              <span className={`min-w-0 truncate ${p.listed ? "" : "text-muted italic"}`}>
                 {p.name}
                 {!p.listed && " (no longer listed, not counted)"}
               </span>
-              {p.listed && <span className="shrink-0 text-accent">{p.price ? formatMoney(p.price, currency) : "free"}</span>}
               <button
                 type="button"
                 onClick={() => onToggle(p.id)}
-                className="shrink-0 px-1 text-muted hover:text-danger"
+                className="flex h-8 w-8 shrink-0 items-center justify-center text-muted hover:text-danger pointer-coarse:h-10 pointer-coarse:w-10"
                 aria-label={`Remove ${p.name}`}
               >
-                ✕
+                <Icon name="close" size={14} />
               </button>
             </li>
           ))}
         </ul>
       )}
-
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        {missingMustDos.length > 0 && (
-          <button type="button" onClick={() => onAddMany(missingMustDos)} className="btn btn-secondary btn-sm">
-            ⭐ Add all must-dos ({missingMustDos.length})
-          </button>
-        )}
-        <button type="button" onClick={() => setOpen((o) => !o)} className="btn btn-secondary btn-sm" aria-expanded={open}>
-          {open ? "Hide list" : `Browse ${trip.a.length} activities`}
-        </button>
-      </div>
 
       {open && <BrowserList trip={trip} pickedIds={pickedIds} onToggle={onToggle} currency={currency} />}
     </div>
@@ -144,7 +117,7 @@ function BrowserList({
   const filtered = isFiltering(query);
 
   return (
-    <div className="mt-3 border-t border-border pt-3">
+    <div className="mt-3">
       <QueryControls
         query={query}
         setQuery={setQuery}
@@ -153,23 +126,21 @@ function BrowserList({
         placeholder={`Search ${trip.n} activities`}
       />
 
-      <div className="mt-2 flex items-center justify-between text-[11px] text-muted">
-        <span>
-          {results.length} of {items.length}
-        </span>
+      <div className="mt-2 flex min-h-5 items-center justify-between text-sm text-muted">
+        <span aria-live="polite">{filtered ? `${results.length} of ${items.length}` : ""}</span>
         {filtered && (
-          <button type="button" onClick={() => setQuery((s) => ({ ...EMPTY_QUERY, sort: s.sort }))} className="font-semibold text-primary hover:underline">
+          <button type="button" onClick={() => setQuery((s) => ({ ...EMPTY_QUERY, sort: s.sort }))} className="link">
             Clear filters
           </button>
         )}
       </div>
 
       {results.length === 0 ? (
-        <p className="mt-2 rounded-lg bg-surface-muted px-3 py-4 text-center text-xs text-muted">
-          Nothing matches. Try fewer filters.
+        <p className="py-6 text-center text-sm text-muted">
+          No activities match. Try fewer filters.
         </p>
       ) : (
-        <ul className="mt-1.5 divide-y divide-border">
+        <ul className="divide-y divide-border">
           {results.map((it) => (
             <ActivityRow
               key={it.id}

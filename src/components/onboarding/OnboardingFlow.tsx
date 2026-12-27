@@ -15,11 +15,11 @@
 import { useState } from "react";
 import Link from "next/link";
 import { HOMES } from "@/data/homes";
-import { EUROPEAN_CITIES } from "@/data/europeanCities";
-import { lookupCity, resolveHome } from "@/lib/resolveHome";
+import { resolveHome } from "@/lib/resolveHome";
 import { smartDefaultSemester, type Term } from "@/lib/calc/onboarding";
 import type { SemesterConfig } from "@/lib/calc/semester";
-import SemesterDatesForm from "@/components/SemesterDatesForm";
+import CityLookup from "@/components/CityLookup";
+import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
 import ProgramSearchPicker from "@/components/ProgramSearchPicker";
 import { usePlanStore } from "@/lib/store/plan";
 
@@ -38,10 +38,8 @@ export interface OnboardingResult {
   homeUniversity: string;
   term: Term;
   semester: SemesterConfig;
-  // Phase 9: stored but not yet wired to any behavior -- no currency
-  // conversion happens anywhere yet (every price in the app is still
-  // computed in USD), and nothing changes based on studyingInEurope. Both
-  // are here so the data flows end-to-end; real behavior is a later step.
+  // Gates the Schengen count and Eurail tips; currency is display-only (every
+  // price is still computed in USD).
   studyingInEurope: boolean;
   currency: Currency;
 }
@@ -58,10 +56,8 @@ export interface OnboardingValues {
 
 // Phase 9 step 3: the starting point for a brand-new, never-configured
 // visitor -- no city, so this doesn't quietly look like anyone in particular.
-// The host-city <select> below already falls through to "Other city..." for
-// any value that isn't a real HOMES key, and canNext already requires a real
-// hostCity before Step 1's Next enables, so an empty city here needs no
-// other changes to this component.
+// The host-city <select> shows "Choose a city" and Next stays disabled until
+// one is picked.
 export const EMPTY_ONBOARDING_DEFAULTS: OnboardingValues = {
   host: { city: "", country: "", lat: 0, lon: 0 },
   hostUniversity: "",
@@ -78,7 +74,7 @@ export default function OnboardingFlow({
   initial,
   onComplete,
   layout = "wizard",
-  submitLabel = "Finish",
+  submitLabel = "Create my calendar",
 }: {
   initial: OnboardingValues;
   onComplete: (result: OnboardingResult) => void;
@@ -95,16 +91,6 @@ export default function OnboardingFlow({
   const [hostLat, setHostLat] = useState(initial.host.lat);
   const [hostLon, setHostLon] = useState(initial.host.lon);
   const [addingCity, setAddingCity] = useState(false);
-  const [cityInput, setCityInput] = useState("");
-  const [geocoding, setGeocoding] = useState(false);
-  const [geocodeError, setGeocodeError] = useState<string | null>(null);
-  // requirement 3's fallback, for when neither the bundled city list nor a
-  // live geocode lookup can resolve what was typed -- never silently
-  // guesses a city, always asks.
-  const [manualEntry, setManualEntry] = useState(false);
-  const [manualCountry, setManualCountry] = useState("");
-  const [manualLat, setManualLat] = useState("");
-  const [manualLon, setManualLon] = useState("");
 
   const [term, setTerm] = useState<Term>(initial.term);
 
@@ -121,38 +107,12 @@ export default function OnboardingFlow({
   // from.
   const [pickerKey, setPickerKey] = useState(0);
 
-  async function handleAddCity() {
-    const q = cityInput.trim();
-    if (!q) return;
-    setGeocoding(true);
-    setGeocodeError(null);
-    setManualEntry(false);
-    const result = await lookupCity(q);
-    setGeocoding(false);
-    if ("error" in result) {
-      setGeocodeError(result.error);
-      return;
-    }
-    setHostCity(result.city);
-    setHostCountry(result.country);
-    setHostLat(result.lat);
-    setHostLon(result.lon);
+  function chooseHost(c: HostCity) {
+    setHostCity(c.city);
+    setHostCountry(c.country);
+    setHostLat(c.lat);
+    setHostLon(c.lon);
     setAddingCity(false);
-    setCityInput("");
-  }
-
-  function confirmManualEntry() {
-    const lat = Number(manualLat);
-    const lon = Number(manualLon);
-    if (!cityInput.trim() || Number.isNaN(lat) || Number.isNaN(lon)) return;
-    setHostCity(cityInput.trim());
-    setHostCountry(manualCountry.trim());
-    setHostLat(lat);
-    setHostLon(lon);
-    setAddingCity(false);
-    setManualEntry(false);
-    setGeocodeError(null);
-    setCityInput("");
   }
 
   function finish() {
@@ -167,148 +127,53 @@ export default function OnboardingFlow({
     });
   }
 
+  const listed = Object.keys(HOMES);
+  const single = layout === "single-page";
+  const heading = "font-heading text-base font-semibold text-ink";
+
   const stepBody = (
     <>
-      {(layout === "single-page" || step === 1) && (
+      {(single || step === 1) && (
         <section className="space-y-2">
-          <h3 className="font-heading text-sm font-semibold text-ink">1. Host city</h3>
+          <h3 id="host-city" className={heading}>Where are you studying?</h3>
           {addingCity ? (
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  autoFocus
-                  type="text"
-                  list="city-options"
-                  value={cityInput}
-                  onChange={(e) => setCityInput(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleAddCity()}
-                  placeholder="Type any European city…"
-                  className="rounded-md border border-border bg-surface-muted px-2 py-1.5 text-sm text-ink placeholder:text-muted"
-                />
-                <datalist id="city-options">
-                  {[...Object.keys(HOMES), ...Object.keys(EUROPEAN_CITIES)].map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-                <button type="button" onClick={handleAddCity} disabled={geocoding} className="btn btn-primary btn-sm">
-                  {geocoding ? "Looking up…" : "Confirm"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAddingCity(false);
-                    setGeocodeError(null);
-                    setManualEntry(false);
-                  }}
-                  className="text-xs text-muted hover:text-ink"
-                >
-                  Cancel
-                </button>
-              </div>
-              {geocodeError && !manualEntry && (
-                <div className="space-y-1.5 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
-                  <p>{geocodeError} — we couldn&apos;t find that city.</p>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddingCity(false);
-                        setGeocodeError(null);
-                      }}
-                      className="btn btn-ghost btn-sm border-warning/40 text-warning hover:border-warning hover:bg-warning/10 hover:text-warning"
-                    >
-                      Pick the nearest city from the list instead
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setManualEntry(true)}
-                      className="btn btn-ghost btn-sm border-warning/40 text-warning hover:border-warning hover:bg-warning/10 hover:text-warning"
-                    >
-                      Enter coordinates manually
-                    </button>
-                  </div>
-                </div>
-              )}
-              {manualEntry && (
-                <div className="space-y-1.5 rounded-md border border-border bg-surface-muted p-2.5">
-                  <p className="text-[11px] text-muted">
-                    &ldquo;{cityInput}&rdquo; — enter its coordinates and (optionally) country so trip distances
-                    and your Schengen tracker still work.
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    <input
-                      type="text"
-                      value={manualCountry}
-                      onChange={(e) => setManualCountry(e.target.value)}
-                      placeholder="Country (optional)"
-                      className="rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink placeholder:text-muted"
-                    />
-                    <input
-                      type="number"
-                      step="any"
-                      value={manualLat}
-                      onChange={(e) => setManualLat(e.target.value)}
-                      placeholder="Latitude"
-                      className="w-28 rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink placeholder:text-muted"
-                    />
-                    <input
-                      type="number"
-                      step="any"
-                      value={manualLon}
-                      onChange={(e) => setManualLon(e.target.value)}
-                      placeholder="Longitude"
-                      className="w-28 rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink placeholder:text-muted"
-                    />
-                    <button type="button" onClick={confirmManualEntry} className="btn btn-primary btn-sm">
-                      Use these coordinates
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <CityLookup onFound={chooseHost} onCancel={() => setAddingCity(false)} />
           ) : (
             <select
-              value={Object.keys(HOMES).includes(hostCity) ? hostCity : OTHER_CITY}
+              value={hostCity}
+              aria-labelledby="host-city"
               onChange={(e) => {
                 if (e.target.value === OTHER_CITY) {
                   setAddingCity(true);
-                } else {
-                  const resolved = resolveHome(e.target.value);
-                  setHostCity(e.target.value);
-                  setHostCountry(resolved?.country ?? "");
-                  setHostLat(resolved?.lat ?? 0);
-                  setHostLon(resolved?.lon ?? 0);
+                  return;
                 }
+                const resolved = resolveHome(e.target.value);
+                chooseHost({ city: e.target.value, country: resolved?.country ?? "", lat: resolved?.lat ?? 0, lon: resolved?.lon ?? 0 });
               }}
-              className="rounded-md border border-border bg-surface-muted px-3 py-1.5 text-sm text-ink"
+              className="field w-full sm:max-w-xs"
             >
-              {Object.keys(HOMES).map((h) => (
+              <option value="" disabled>
+                Choose a city
+              </option>
+              {/* A looked-up city isn't in the short list, but must still show as the choice. */}
+              {hostCity && !listed.includes(hostCity) && <option value={hostCity}>{hostCity}</option>}
+              {listed.map((h) => (
                 <option key={h} value={h}>
                   {h}
                 </option>
               ))}
-              <option value={OTHER_CITY}>Other city…</option>
+              <option value={OTHER_CITY}>Another city…</option>
             </select>
-          )}
-          {!addingCity && hostCity && (
-            <p className="text-xs text-muted">
-              {hostCity}, {hostCountry}
-            </p>
           )}
         </section>
       )}
 
-      {(layout === "single-page" || step === 2) && (
+      {(single || step === 2) && (
         <section className="space-y-2">
-          <h3 className="font-heading text-sm font-semibold text-ink">2. Term</h3>
-          <div className="flex gap-2">
+          <h3 className={heading}>Which term?</h3>
+          <div className="segmented" role="group" aria-label="Term">
             {(["fall", "spring", "winter"] as Term[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setTerm(t)}
-                className={`btn btn-md capitalize ${term === t ? "btn-primary" : "btn-secondary"}`}
-              >
+              <button key={t} type="button" aria-pressed={term === t} onClick={() => setTerm(t)} className="capitalize">
                 {t}
               </button>
             ))}
@@ -316,10 +181,9 @@ export default function OnboardingFlow({
         </section>
       )}
 
-      {(layout === "single-page" || step === 3) && (
-        <section className="space-y-2">
-          <h3 className="font-heading text-sm font-semibold text-ink">3. Confirm semester dates</h3>
-
+      {(single || step === 3) && (
+        <section className="space-y-4">
+          <h3 className={heading}>When is your semester?</h3>
           <ProgramSearchPicker
             key={pickerKey}
             onApply={(sem, p) => {
@@ -328,7 +192,6 @@ export default function OnboardingFlow({
               else if (/fall/i.test(p.term)) setTerm("fall");
             }}
           />
-
           <SemesterDatesForm
             value={semester}
             onChange={(next) => {
@@ -337,93 +200,72 @@ export default function OnboardingFlow({
             }}
           />
 
-          <div className="mt-4 flex flex-wrap items-center gap-4 border-t border-border pt-4">
-            <label className="flex items-center gap-2 text-xs text-ink">
-              <input
-                type="checkbox"
-                checked={studyingInEurope}
-                onChange={(e) => setStudyingInEurope(e.target.checked)}
-                className="accent-primary"
-              />
-              Studying in Europe
-            </label>
-            <label className="flex items-center gap-2 text-xs text-ink">
-              Currency
-              <select
-                value={currency}
-                onChange={(e) => setCurrency(e.target.value as Currency)}
-                className="rounded-md border border-border bg-surface-muted px-2 py-1 text-ink"
-              >
-                <option value="USD">USD ($)</option>
-                <option value="EUR">EUR (€)</option>
-                <option value="GBP">GBP (£)</option>
+          <div className="space-y-3 border-t border-border pt-4 text-sm">
+            <label className="flex items-center gap-3 text-ink">
+              Show prices in
+              <select value={currency} onChange={(e) => setCurrency(e.target.value as Currency)} className="field field-sm">
+                <option value="USD">US dollars ($)</option>
+                <option value="EUR">Euros (€)</option>
+                <option value="GBP">Pounds (£)</option>
               </select>
             </label>
+            <label className="flex items-start gap-2.5 text-ink">
+              <input type="checkbox" checked={studyingInEurope} onChange={(e) => setStudyingInEurope(e.target.checked)} className="mt-0.5 h-4 w-4 accent-primary" />
+              <span>
+                I&apos;m studying in Europe
+                <span className="block text-muted">Shows your Schengen day count and Eurail tips.</span>
+              </span>
+            </label>
           </div>
-          <p className="text-[11px] text-muted">
-            Just saved for now — doesn&apos;t change any prices yet (everything in the app is still
-            shown in USD).
-          </p>
 
           {!privacyNoticeSeen && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-primary/30 bg-primary-soft px-3 py-2.5 text-xs text-ink">
-              <span>
-                🔒 What you enter here is saved in this browser and synced to your own private
-                account — nobody else sees it unless you share a plan.{" "}
-                <Link href="/privacy" className="font-semibold text-primary underline">
-                  Read more
-                </Link>
-              </span>
-              <button type="button" onClick={dismissPrivacyNotice} className="btn btn-secondary btn-sm shrink-0">
-                Got it
-              </button>
-            </div>
+            <p className="text-sm text-muted">
+              Only you can see this unless you share a plan.{" "}
+              <Link href="/privacy" className="link">Privacy</Link>
+            </p>
           )}
         </section>
       )}
     </>
   );
 
-  if (layout === "single-page") {
+  const canSave = !!hostCity && !addingCity && semesterIsValid(semester);
+  const save = () => {
+    dismissPrivacyNotice();
+    finish();
+  };
+
+  if (single) {
     return (
-      <div className="space-y-6">
+      <div className="space-y-7">
         {stepBody}
-        <button type="button" onClick={finish} className="btn btn-primary btn-lg">
+        <button type="button" onClick={save} disabled={!canSave} className="btn btn-primary btn-lg">
           {submitLabel}
         </button>
       </div>
     );
   }
 
-  const canNext = step === 1 ? !!hostCity && !addingCity : step === 2 ? !!term : true;
+  const canNext = step === 1 ? !!hostCity && !addingCity : true;
 
   return (
     <div className="space-y-6">
-      <div className="flex gap-1.5">
-        {[1, 2, 3].map((s) => (
-          <div key={s} className={`h-1 flex-1 rounded-full ${s <= step ? "bg-primary" : "bg-surface-muted"}`} />
-        ))}
-      </div>
-
+      <p className="text-sm text-muted" aria-live="polite">Step {step} of 3</p>
       {stepBody}
-
-      <div className="flex justify-between pt-2">
-        <button
-          type="button"
-          onClick={() => setStep((s) => Math.max(1, s - 1))}
-          disabled={step === 1}
-          className="btn btn-secondary btn-lg"
-        >
-          Back
-        </button>
-        {step < 3 ? (
-          <div className="flex gap-2">
-            <button type="button" onClick={() => setStep((s) => s + 1)} disabled={!canNext} className="btn btn-primary btn-lg">
-              Next
-            </button>
-          </div>
+      <div className="flex justify-between gap-2">
+        {step > 1 ? (
+          <button type="button" onClick={() => setStep((s) => s - 1)} className="btn btn-secondary btn-lg">
+            Back
+          </button>
         ) : (
-          <button type="button" onClick={finish} className="btn btn-primary btn-lg">
+          <span />
+        )}
+        {step < 3 ? (
+          <button type="button" onClick={() => setStep((s) => s + 1)} disabled={!canNext} className="btn btn-primary btn-lg">
+            Next
+          </button>
+        ) : (
+          <button type="button" onClick={save} disabled={!canSave} className="btn btn-primary btn-lg">
             {submitLabel}
           </button>
         )}

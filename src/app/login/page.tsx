@@ -232,8 +232,7 @@ function LoginForm() {
       <div className="rounded-card border border-border bg-surface p-8">
         <h1 className="font-heading text-xl font-semibold text-ink">Sign in</h1>
         <p className="mt-1 text-sm text-muted">
-          Sign in to start planning. New accounts need a university email address — with Google,
-          pick your school account.
+          Use your university email. With Google, pick your school account.
         </p>
 
         {pending ? (
@@ -243,8 +242,7 @@ function LoginForm() {
               <span className="font-semibold break-all">{pending.email}</span>. Enter it here.
             </p>
             <p className="text-xs text-muted">
-              Not there after a minute? Check Junk or Spam. You can switch to your mail app — this
-              page will wait for you.
+              Not there after a minute? Check Junk or Spam. This page will wait for you.
             </p>
             <label htmlFor="email-code" className="sr-only">
               {EMAIL_CODE_LENGTH}-digit code
@@ -359,8 +357,7 @@ function LoginForm() {
                 <div className="rounded-lg border border-warning/30 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
                   <p>{NOT_ACADEMIC_MESSAGE}</p>
                   <p className="mt-1 text-muted">
-                    Already have an account with this address? Send the code anyway — existing
-                    accounts still sign in.
+                    Already have an account with this address? Send the code anyway.
                   </p>
                 </div>
               )}
@@ -398,10 +395,6 @@ function LoginForm() {
           </p>
         )}
 
-        <p className="mt-6 text-xs text-muted">
-          No password needed — we&apos;ll email you a code. Your plans on this
-          device carry over automatically once you&apos;re signed in.
-        </p>
       </div>
     </div>
   );

@@ -10,16 +10,17 @@ function Row({
   label,
   values,
   fmt,
-  lowerBetter = true,
+  highlight = true,
 }: {
   label: string;
   values: number[];
   fmt: (n: number) => string;
-  lowerBetter?: boolean;
+  /** Color the cheapest green and the priciest red. Costs only. */
+  highlight?: boolean;
 }) {
-  const valid = values.filter((v) => !Number.isNaN(v));
-  const best = valid.length ? (lowerBetter ? Math.min(...valid) : Math.max(...valid)) : null;
-  const worst = valid.length ? (lowerBetter ? Math.max(...valid) : Math.min(...valid)) : null;
+  const valid = highlight ? values.filter((v) => !Number.isNaN(v)) : [];
+  const best = valid.length ? Math.min(...valid) : null;
+  const worst = valid.length ? Math.max(...valid) : null;
 
   return (
     <tr className="border-b border-border/60">
@@ -28,13 +29,13 @@ function Row({
       </td>
       {values.map((v, i) => {
         const cls =
-          valid.length > 1 && v === best
-            ? "text-success font-bold"
-            : valid.length > 1 && v === worst
+          valid.length > 1 && best !== worst && v === best
+            ? "text-success font-semibold"
+            : valid.length > 1 && best !== worst && v === worst
               ? "text-danger"
               : "text-ink";
         return (
-          <td key={i} className={`min-w-[92px] px-2.5 py-2 text-right sm:px-3 ${cls}`}>
+          <td key={i} className={`min-w-[92px] px-2.5 py-2 text-right tabular-nums sm:px-3 ${cls}`}>
             {Number.isNaN(v) ? "—" : fmt(v)}
           </td>
         );
@@ -57,18 +58,14 @@ export default function CompareTable({
 
   if (planIds.length < 2) {
     return (
-      <div className="rounded-card border border-border bg-surface p-5">
-        <h3 className="font-heading text-base font-semibold text-ink">Side-by-side comparison</h3>
-        <p className="mt-1.5 text-sm text-muted">
-          Tick <b className="text-ink">compare</b> on at least two plans above to see them lined
-          up — category totals, per-weekend trips, and where the money differs.
-        </p>
-      </div>
+      <p className="mt-1 text-sm text-muted">Tick Compare on two or more plans to see them side by side.</p>
     );
   }
 
   const chosen = planIds.map((id) => plans[id]).filter(Boolean);
   const totals = chosen.map(planGrandTotals);
+  // Group rows only repeat the per-person ones when everyone travels solo.
+  const hasGroups = totals.some((t) => t.totalGroup !== t.total);
 
   // plans being compared can have different semesters (a friend's custom
   // dates vs. the default AAU ones), so slot rows are the union across all
@@ -82,12 +79,9 @@ export default function CompareTable({
   }).filter(Boolean) as { slot: (typeof compareSlots)[number]; cells: (string | null)[] }[];
 
   return (
-    <div className="overflow-x-auto rounded-card border border-border bg-surface p-4">
-      <h3 className="mb-3 px-1 font-heading text-base font-semibold text-ink">
-        Side-by-side comparison{" "}
-        <span className="font-sans text-xs font-normal text-muted">— green = lowest, red = highest</span>
-      </h3>
-      <table className="w-full min-w-[420px] border-collapse text-xs">
+    <div className="mt-2 overflow-x-auto rounded-card border border-border bg-surface px-2 pb-2 sm:px-4">
+      <table className="w-full border-collapse text-sm">
+        <caption className="caption-bottom pt-2 text-left text-xs text-muted">Costs: green is lowest, red is highest.</caption>
         <thead>
           <tr className="border-b-2 border-border">
             <th className="sticky left-0 w-[96px] shrink-0 bg-surface px-2.5 py-2 text-left text-sm text-ink sm:w-auto sm:px-3">
@@ -96,19 +90,15 @@ export default function CompareTable({
             {chosen.map((p) => (
               <th key={p.id} className="min-w-[92px] px-2.5 py-2 text-right text-sm text-ink sm:px-3">
                 {p.name}
-                {p.id === activeId && (
-                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-bold text-white">
-                    EDITING
-                  </span>
-                )}
+                {p.id === activeId && <span className="block text-xs font-normal text-primary">open now</span>}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
           <tr>
-            <td colSpan={chosen.length + 1} className="bg-surface-muted px-3 py-1.5 text-[10.5px] font-bold tracking-wide text-muted uppercase">
-              Scope
+            <td colSpan={chosen.length + 1} className="bg-surface-muted px-2.5 py-1.5 text-sm font-semibold text-ink sm:px-3">
+              Trips
             </td>
           </tr>
           <tr className="border-b border-border/60">
@@ -121,32 +111,32 @@ export default function CompareTable({
               </td>
             ))}
           </tr>
-          <Row label="Trips scheduled" values={totals.map((t) => t.count)} fmt={String} lowerBetter={false} />
-          <Row label="Places visited" values={totals.map((t) => t.stops)} fmt={String} lowerBetter={false} />
-          <Row label="Total nights away" values={totals.map((t) => t.nights)} fmt={String} lowerBetter={false} />
+          <Row label="Trips scheduled" values={totals.map((t) => t.count)} fmt={String} highlight={false} />
+          <Row label="Places visited" values={totals.map((t) => t.stops)} fmt={String} highlight={false} />
+          <Row label="Total nights away" values={totals.map((t) => t.nights)} fmt={String} highlight={false} />
 
           <tr>
-            <td colSpan={chosen.length + 1} className="bg-surface-muted px-3 py-1.5 text-[10.5px] font-bold tracking-wide text-muted uppercase">
+            <td colSpan={chosen.length + 1} className="bg-surface-muted px-2.5 py-1.5 text-sm font-semibold text-ink sm:px-3">
               Cost by category
             </td>
           </tr>
-          <Row label="✈️ Travel" values={totals.map((t) => t.travel)} fmt={money} />
-          <Row label="🛏️ Lodging (per person)" values={totals.map((t) => t.lodg)} fmt={money} />
-          <Row label="🛏️ Lodging (group)" values={totals.map((t) => t.lodgGroup)} fmt={money} />
-          <Row label="🍽️ Food" values={totals.map((t) => t.food)} fmt={money} />
-          <Row label="🎟️ Activities" values={totals.map((t) => t.act)} fmt={money} />
-          <Row label="Subtotal (per person)" values={totals.map((t) => t.total)} fmt={money} />
-          <Row label="Subtotal (group)" values={totals.map((t) => t.totalGroup)} fmt={money} />
-          <Row label="+12% buffer" values={totals.map((t) => t.total * 1.12)} fmt={money} />
+          <Row label="Travel" values={totals.map((t) => t.travel)} fmt={money} />
+          <Row label="Lodging" values={totals.map((t) => t.lodg)} fmt={money} />
+          {hasGroups && <Row label="Lodging, whole group" values={totals.map((t) => t.lodgGroup)} fmt={money} />}
+          <Row label="Food" values={totals.map((t) => t.food)} fmt={money} />
+          <Row label="Activities" values={totals.map((t) => t.act)} fmt={money} />
+          <Row label="Total per person" values={totals.map((t) => t.total)} fmt={money} />
+          {hasGroups && <Row label="Total, whole group" values={totals.map((t) => t.totalGroup)} fmt={money} />}
+          <Row label="Total with 12% buffer" values={totals.map((t) => t.total * 1.12)} fmt={money} />
           <Row
-            label="Cost per night away"
+            label="Per night away"
             values={totals.map((t) => (t.nights ? t.total / t.nights : NaN))}
             fmt={money}
           />
 
           <tr>
-            <td colSpan={chosen.length + 1} className="bg-surface-muted px-3 py-1.5 text-[10.5px] font-bold tracking-wide text-muted uppercase">
-              What&apos;s booked each slot
+            <td colSpan={chosen.length + 1} className="bg-surface-muted px-2.5 py-1.5 text-sm font-semibold text-ink sm:px-3">
+              Where you go each weekend
             </td>
           </tr>
           {slotRows.length ? (
@@ -156,7 +146,7 @@ export default function CompareTable({
                   {slot.label} <span className="text-muted">{slot.date}</span>
                 </td>
                 {cells.map((c, i) => (
-                  <td key={i} className="min-w-[92px] px-2.5 py-2 text-left text-[11px] whitespace-normal text-ink sm:px-3">
+                  <td key={i} className="min-w-[92px] px-2.5 py-2 text-right text-sm whitespace-normal text-ink sm:px-3">
                     {c ?? <span className="text-muted">—</span>}
                   </td>
                 ))}
@@ -165,7 +155,7 @@ export default function CompareTable({
           ) : (
             <tr>
               <td colSpan={chosen.length + 1} className="px-3 py-3 text-center text-muted">
-                No trips scheduled in any compared plan.
+                No trips in these plans yet.
               </td>
             </tr>
           )}

@@ -34,8 +34,8 @@ const TABS = [
     label: "Plans",
     icon: (
       <>
-        <circle cx="9" cy="8" r="3.5" />
-        <path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6" />
+        <path d="M12 3 3 8l9 5 9-5z" />
+        <path d="M3 12.5l9 5 9-5M3 17l9 5 9-5" />
       </>
     ),
   },
@@ -61,8 +61,8 @@ export default function MobileTabBar() {
               key={tab.href}
               href={tab.href}
               aria-current={active ? "page" : undefined}
-              className={`flex min-h-[60px] min-w-[60px] flex-col items-center justify-center gap-1 text-[11px] ${
-                active ? "font-bold text-primary" : "font-medium text-muted hover:text-ink"
+              className={`flex min-h-[60px] min-w-[60px] flex-col items-center justify-center gap-1 text-xs ${
+                active ? "font-medium text-primary" : "font-medium text-muted hover:text-ink"
               }`}
             >
               <svg

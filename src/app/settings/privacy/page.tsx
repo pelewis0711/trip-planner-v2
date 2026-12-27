@@ -13,6 +13,7 @@ import {
   type SettingsToggle,
   type SocialSettingsRow,
 } from "@/lib/social/profile";
+import { ListSkeleton } from "@/components/ui/PageSkeleton";
 import BlockedPeople from "@/components/social/BlockedPeople";
 import { Segmented, Switch, cardClass } from "@/components/social/controls";
 
@@ -35,7 +36,7 @@ export default function PrivacySettingsPage() {
   }, [authLoading, user]);
 
   if (!settings) {
-    return <div className="mx-auto max-w-xl px-4 py-16 text-center text-sm text-muted">Loading…</div>;
+    return <div className="mx-auto w-full max-w-xl px-4 py-6"><ListSkeleton rows={4} /></div>;
   }
 
   async function commit(next: SocialSettingsRow) {
@@ -59,26 +60,22 @@ export default function PrivacySettingsPage() {
   return (
     <div className="mx-auto w-full max-w-xl px-4 pt-4 pb-10">
       <div className="flex items-center gap-1 py-2">
-        <Link href="/profile/edit" aria-label="Back to edit profile" className="flex h-11 w-11 items-center justify-center text-primary">
+        <Link href="/settings" aria-label="Back to settings" className="flex h-11 w-11 items-center justify-center text-primary">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6" /></svg>
         </Link>
-        <h1 className="flex-1 text-[17px] font-bold">Privacy &amp; settings</h1>
+        <h1 className="flex-1 font-heading text-2xl font-semibold">Privacy and notifications</h1>
         <span aria-live="polite" className={`text-xs font-semibold ${status.kind === "error" ? "text-danger" : "text-muted"}`}>
           {status.kind === "saving" ? "Saving…" : status.kind === "saved" ? "Saved" : status.kind === "error" ? "Didn't save. Try again." : ""}
         </span>
       </div>
 
       <div className="flex flex-col gap-3.5">
-        <div className="flex items-start gap-3 rounded-[14px] bg-primary-soft p-3.5 text-primary">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="mt-px shrink-0"><path d="M12 3l8 3v6c0 4.5-3.4 8.2-8 9-4.6-.8-8-4.5-8-9V6z" /></svg>
-          <p className="text-[13px] leading-snug text-ink">
-            New accounts start fully private. Friends always see your name and username; everything
-            else stays hidden until you turn it on.
-          </p>
-        </div>
+        <p className="text-sm text-muted">
+          Friends always see your name and username. Everything else is hidden until you turn it on.
+        </p>
 
         <section className={`${cardClass} flex flex-col gap-2.5`}>
-          <h2 className="text-[15px] font-bold">Who sees your turned-on details</h2>
+          <h2 className="text-base font-semibold">Who can see what you turn on</h2>
           <Segmented label="Who sees your turned-on details" options={AUDIENCES} value={settings.audience} onChange={(v) => commit({ ...settings, audience: v })} />
           <p className="text-xs text-muted">
             {settings.audience === "friends"
@@ -96,14 +93,14 @@ export default function PrivacySettingsPage() {
             <section key={section.title} className="flex flex-col rounded-card border border-border bg-surface py-1.5 pr-2 pl-4">
               <div className="flex min-h-[52px] items-center gap-2 border-b border-border">
                 <div className="flex flex-1 flex-col">
-                  <h2 className="text-[15px] font-bold">{section.title}</h2>
+                  <h2 className="text-base font-semibold">{section.title}</h2>
                   <span className="text-xs text-muted">{onCount} of {section.toggles.length} on</span>
                 </div>
-                <span className="text-xs font-bold text-ink">Show all</span>
+                <span className="text-sm text-muted">All</span>
                 <Switch checked={allOn} label={`Show all: ${section.title}`} onChange={(v) => flip(section.toggles, v)} />
               </div>
               {section.toggles.map((t) => (
-                <div key={t.id} className="flex min-h-12 items-center gap-2 border-b border-[#f0ece3] last:border-b-0">
+                <div key={t.id} className="flex min-h-12 items-center gap-2 border-b border-border last:border-b-0">
                   <span className="flex flex-1 flex-col py-2">
                     <span className="text-sm">{t.label}</span>
                     {t.hint && <span className="text-xs text-muted">{t.hint}</span>}
@@ -116,8 +113,7 @@ export default function PrivacySettingsPage() {
         })}
 
         <p className="px-1 text-xs leading-snug text-muted">
-          Push notifications start working once the app can send them (coming soon). Your choices
-          here are saved now so they apply from day one.
+          Notifications aren&apos;t sent yet. Your choices will apply once they are.
         </p>
 
         <BlockedPeople key={user?.id} />

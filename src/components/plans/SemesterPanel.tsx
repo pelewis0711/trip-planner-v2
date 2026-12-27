@@ -5,7 +5,8 @@ import type { Plan } from "@/lib/store/plan";
 import { usePlanStore, slotsToBeLost } from "@/lib/store/plan";
 import type { SemesterConfig } from "@/lib/calc/semester";
 import { smartDefaultSemester } from "@/lib/calc/onboarding";
-import SemesterDatesForm from "@/components/SemesterDatesForm";
+import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
+import Dialog from "@/components/ui/Dialog";
 import ProgramSearchPicker from "@/components/ProgramSearchPicker";
 
 // Neutral, computed-from-today starting point (same helper onboarding uses)
@@ -15,7 +16,6 @@ const BLANK_TEMPLATE = smartDefaultSemester("spring");
 
 export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: () => void }) {
   const regenerateSlotsFor = usePlanStore((s) => s.regenerateSlotsFor);
-  const isCustom = !!plan.semester;
   const [form, setForm] = useState<SemesterConfig>(plan.semester ?? BLANK_TEMPLATE);
   const [pickerKey, setPickerKey] = useState(0);
 
@@ -26,7 +26,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
     const lost = slotsToBeLost(plan, semester);
     if (lost.length) {
       const names = lost.map((s) => `${s.label} (${s.date})`).join(", ");
-      if (!confirm(`These slots have trips placed and would be removed: ${names}. Continue anyway?`)) {
+      if (!confirm(`Trips planned on these dates will be removed: ${names}. Save anyway?`)) {
         return;
       }
     }
@@ -34,49 +34,39 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
     onClose();
   }
 
-  const handleSave = () => {
-    if (form.start >= form.end) {
-      alert("Semester end date must be after the start date.");
-      return;
-    }
-    applyIfConfirmed(form);
-  };
-
-  const handleReset = () => applyIfConfirmed(BLANK_TEMPLATE);
+  const valid = semesterIsValid(form);
+  const handleSave = () => valid && applyIfConfirmed(form);
 
   return (
-    <div className="mt-3 space-y-3 rounded-lg border border-border bg-surface-muted p-3 text-[12px]">
-      <div className="flex items-center justify-between">
-        <b className="text-ink">Semester dates{isCustom ? "" : " (using a blank template — set your own below)"}</b>
-        <button type="button" onClick={onClose} className="text-muted hover:text-ink">
-          ✕
-        </button>
+    <Dialog
+      title="Semester dates"
+      subtitle={plan.name}
+      onClose={onClose}
+      footer={
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={handleSave} disabled={!valid} className="btn btn-primary btn-md">
+            Save dates
+          </button>
+          <button type="button" onClick={onClose} className="btn btn-quiet btn-md">Cancel</button>
+          <button type="button" onClick={() => setForm(BLANK_TEMPLATE)} className="btn btn-quiet btn-md ml-auto">
+            Start over
+          </button>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <p className="text-sm text-muted">
+          These dates decide which weekends this plan has. You&apos;ll be asked before any planned trip is removed.
+        </p>
+        <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm(sem)} />
+        <SemesterDatesForm
+          value={form}
+          onChange={(next) => {
+            setPickerKey((k) => k + 1);
+            setForm(next);
+          }}
+        />
       </div>
-
-      <p className="text-muted">
-        For a friend at a different school — sets which weekends this plan uses. If you&apos;ve already
-        placed trips, changing dates can shift which weekend they land on; anything that would be
-        removed entirely gets called out before saving.
-      </p>
-
-      <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm(sem)} />
-
-      <SemesterDatesForm
-        value={form}
-        onChange={(next) => {
-          setPickerKey((k) => k + 1);
-          setForm(next);
-        }}
-      />
-
-      <div className="flex flex-wrap gap-2 pt-1">
-        <button type="button" onClick={handleSave} className="btn btn-primary btn-sm">
-          Save semester
-        </button>
-        <button type="button" onClick={handleReset} className="btn btn-secondary btn-sm">
-          Reset to blank template
-        </button>
-      </div>
-    </div>
+    </Dialog>
   );
 }

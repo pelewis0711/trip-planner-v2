@@ -10,47 +10,27 @@ export default function CalendarGroupTrips() {
   const going = data?.filter((t) => t.my_status === "going") ?? [];
   if (error)
     return (
-      <p className="text-sm text-muted">
-        Group weekends could not load.{" "}
-        <Link className="underline" href="/groups">
-          Open groups to retry.
-        </Link>
+      <p className="mt-4 text-sm text-muted">
+        Couldn&apos;t load your group weekends.{" "}
+        <Link className="link" href="/groups">Open groups</Link>
       </p>
     );
   if (!going.length) return null;
   return (
-    <section className="my-4 rounded-card border border-border bg-surface p-4">
-      <h2 className="font-heading text-xl">
-        Group weekends you&apos;re Going on
-      </h2>
-      <div className="mt-3 space-y-2">
-        {going.map((t) => {
-          const conflicts = tripConflicts(plan, t);
-          return (
-            <article
-              key={t.id}
-              className={
-                conflicts.length
-                  ? "rounded-xl border border-warning bg-warning/10 p-3"
-                  : "py-2"
-              }
-            >
-              <Link
-                href={`/weekends/${t.id}`}
-                className="inline-flex min-h-11 items-center font-bold underline"
-              >
-                {t.title} · {weekendLabel(t)}
-              </Link>
-              {!!conflicts.length && (
-                <p className="text-sm">
-                  Overlaps {conflicts.map((s) => s.label).join(", ")}. You can
-                  still go; this warning never changes your personal plan.
-                </p>
-              )}
-            </article>
-          );
-        })}
-      </div>
+    <section aria-label="Group weekends" className="mt-4 divide-y divide-border rounded-card border border-border bg-surface px-4 text-sm">
+      {going.map((t) => {
+        const conflicts = tripConflicts(plan, t);
+        return (
+          <p key={t.id} className="flex min-h-11 flex-wrap items-center gap-x-3 py-2">
+            <span className="text-muted">Group weekend</span>
+            <Link href={`/weekends/${t.id}`} className="link font-semibold">{t.title}</Link>
+            <span className="text-ink">{weekendLabel(t)}</span>
+            {!!conflicts.length && (
+              <span className="text-warning">You also have a trip on {conflicts.map((s) => s.label).join(", ")}</span>
+            )}
+          </p>
+        );
+      })}
     </section>
   );
 }

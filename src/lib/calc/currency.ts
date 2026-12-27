@@ -17,5 +17,17 @@ export function convert(usd: number, currency: Currency): number {
 }
 
 export function formatMoney(usd: number, currency: Currency): string {
-  return `${SYMBOLS[currency]}${Math.round(convert(usd, currency)).toLocaleString()}`;
+  const n = Math.round(convert(usd, currency));
+  return `${n < 0 ? "-" : ""}${SYMBOLS[currency]}${Math.abs(n).toLocaleString()}`;
+}
+
+/** An amount typed in the display currency, as the USD everything is stored
+ * in. Pair with `toInput` so a field shows back what was typed. */
+export function fromInput(value: string, currency: Currency): number | null {
+  if (value.trim() === "") return null;
+  return Math.max(0, Number(value) || 0) / RATES[currency];
+}
+
+export function toInput(usd: number | null | undefined, currency: Currency): string {
+  return usd === null || usd === undefined ? "" : String(Math.round(convert(usd, currency) * 100) / 100);
 }
