@@ -926,7 +926,7 @@ Verified: `tsc --noEmit` and eslint clean; vitest 369/371 (11 new step-4 tests, 
 
 **Verified**: `tsc` clean; `eslint` clean; Vitest 461/463 (all new tests pass; the 2 failures are the known date-dependent `launch-check.test.ts` ones, failing identically without this change); `next build` clean; local production server at phone width: code screen survives a reload with the countdown, a pasted spaced code auto-checks against Supabase and shows the plain "That code didn't work" message, "Use a different email" clears the wait. **Not verified here**: a real code arriving and signing in (needs the deploy + templates).
 
-## Phase 32 — UI/UX audit pass (branch `ui-audit`, not merged)
+## Phase 32 — UI/UX audit pass (branch `ui-audit`)
 
 Parker's brief: remove AI-looking clutter, keep all functionality, the green/cream identity and every calculation. No migration, no env var, no dependency. Calc engine, store actions, sync, RPCs and the auth gate untouched (store change: the dead `foodFixNoticeSeen` flag is gone).
 
