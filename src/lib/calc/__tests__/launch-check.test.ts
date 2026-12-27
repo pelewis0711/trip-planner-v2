@@ -22,7 +22,7 @@ describe("pre-launch: fall Barcelona student", () => {
     expect(host!.country).toBe("Spain");
   });
 
-  const semester = smartDefaultSemester("fall");
+  const semester = smartDefaultSemester("fall", new Date(2026, 6, 24));
   it("generates a real fall term, not the hardcoded spring 2027 range", () => {
     expect(semester.start.slice(5, 7)).toBe("08"); // August start
     expect(semester.end.slice(5, 7)).toBe("12"); // December end
