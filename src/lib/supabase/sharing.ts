@@ -58,6 +58,24 @@ export async function rowToPlanWithEmails(supabase: SupabaseClient, row: PlanRow
   return rowToPlan(row, emails);
 }
 
+/** The part of a plan stored in its row's `data`. Used for both creating and
+ * updating, so a new Plan field can't be saved by one and dropped by the other. */
+export function planData(p: Plan): PlanRow["data"] {
+  return {
+    home: p.home,
+    bag: p.bag,
+    budget: p.budget,
+    placements: p.placements,
+    created: p.created,
+    updated: p.updated,
+    semester: p.semester,
+    slots: p.slots,
+    deletedAutoSlots: p.deletedAutoSlots,
+    useLivePrices: p.useLivePrices,
+    defaultTravelers: p.defaultTravelers,
+  };
+}
+
 /** Row for creating a brand-new plan (owner-only INSERT — sharing columns
  * stay at their defaults and are only ever changed via the RPCs below). */
 export function planToInsertRow(userId: string, p: Plan) {
@@ -65,17 +83,7 @@ export function planToInsertRow(userId: string, p: Plan) {
     id: p.id,
     user_id: userId,
     name: p.name,
-    data: {
-      home: p.home,
-      bag: p.bag,
-      budget: p.budget,
-      placements: p.placements,
-      created: p.created,
-      updated: p.updated,
-      semester: p.semester,
-      slots: p.slots,
-      deletedAutoSlots: p.deletedAutoSlots,
-    },
+    data: planData(p),
     updated_at: new Date(p.updated).toISOString(),
   };
 }

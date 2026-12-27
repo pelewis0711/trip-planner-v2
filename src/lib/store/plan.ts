@@ -90,7 +90,12 @@ function defaultStop(t: Trip): Stop {
   };
 }
 
-const DEFAULT_ID = "p_default";
+// Every browser starts with one blank plan under this fixed id. It is a LOCAL
+// placeholder: plans.id is unique across the whole database, not per account,
+// so this id must never be uploaded (the second account to try is refused).
+// A plan gets its own uid() when setup fills it in, or just before it is first
+// saved. The one server row that already has this id keeps it.
+export const DEFAULT_ID = "p_default";
 // "" means "no home city chosen yet" -- deliberately NOT a real city, so a
 // brand-new visitor doesn't silently look like whoever built this app.
 // Every consumer of Plan.home already treats an unrecognized string as
@@ -108,6 +113,20 @@ const DEFAULT_PLAN: Plan = {
   updated: 0,
 };
 
+/** What this browser holds for one account while another one is signed in. */
+type AccountCopy = Pick<
+  PlanStoreState,
+  | "plans"
+  | "activeId"
+  | "compareIds"
+  | "pendingSyncIds"
+  | "defaultHome"
+  | "defaultSemester"
+  | "defaultSlots"
+  | "defaultStudyingInEurope"
+  | "defaultCurrency"
+>;
+
 interface PlanStoreState {
   plans: Record<string, Plan>;
   activeId: string;
@@ -117,6 +136,19 @@ interface PlanStoreState {
   // ids of plans with edits that failed to sync (offline) and are waiting
   // to retry — persisted so a queued edit survives closing the app offline
   pendingSyncIds: string[];
+  // the `updated` value the server is known to hold, per plan. A plan needs
+  // saving when its own `updated` differs. Not persisted: rebuilt on every load.
+  savedUpdated: Record<string, number>;
+  // the account the plans above belong to. Unlike userId it survives sign-out,
+  // so a different student signing in on the same computer can be told apart.
+  lastUserId: string | null;
+  // other accounts' copies, set aside until they sign in here again -- never
+  // shown to or uploaded for anyone else. (A future persist migration that
+  // reshapes plans has to reshape these too.)
+  otherAccounts: Record<string, AccountCopy>;
+  // friends' plans added to Compare while signed out: they belong to whoever
+  // signs in next, not to the previous account
+  guestPlanIds: string[];
 
   // Phase 6: onboarding answers, used as the seed for every NEW plan going
   // forward (newPlan() below) — never applied to existing plans.
@@ -184,8 +216,21 @@ interface PlanStoreState {
 
   // account sync
   setUserId: (userId: string | null) => void;
-  // last-write-wins merge of Supabase rows into local plans; returns ids of
-  // local plans that came out newer/missing on the remote side (need upload)
+  // everything that happens to local plans once the account's own rows have
+  // arrived: set another account's plans aside, drop an untouched blank plan if
+  // the account has real ones, merge, and give a first plan its own id
+  mergeAccount: (userId: string, remotePlans: Plan[]) => void;
+  // gives a never-saved plan a fresh id everywhere it's referenced; returns the
+  // new id (or the same one if the plan is already saved, since that id is the
+  // server's)
+  renamePlanId: (id: string) => string;
+  // records what the server now holds, plus any sharing/edit metadata
+  markSaved: (id: string, updated: number, patch: Partial<Plan>) => void;
+  setPendingSync: (ids: string[]) => void;
+  // account deleted: drop its plans here, keep other accounts' copies
+  forgetAccount: () => void;
+  // last-write-wins merge of a few server rows into local plans (joining a
+  // friend's plan); returns ids of local plans that still need saving
   mergeRemote: (remotePlans: Plan[]) => string[];
   // shallow-merge arbitrary fields into any plan by id (sharing/sync metadata)
   // -- does NOT bump `updated`, so patching sync metadata never re-triggers a sync
@@ -200,10 +245,6 @@ interface PlanStoreState {
   // add/refresh a friend's plan pulled in via a share link — always readOnly
   addSharedPlan: (plan: Plan) => void;
   removeSharedPlan: (id: string) => void;
-
-  // offline sync queue
-  markPendingSync: (ids: string[]) => void;
-  clearPendingSync: (ids: string[]) => void;
 
   // onboarding
   setOnboardingDefaults: (
@@ -243,6 +284,149 @@ function withActive(
 
 function uid() {
   return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+
+const isPlaceholderId = (p: Plan) => p.id === DEFAULT_ID || p.created === 0;
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A first plan holding nothing the student did themselves: still blank, or
+ * only filled in automatically from their saved setup answers (which is what a
+ * second device does). Safe to drop when the account has real plans. */
+export function isUntouchedPlaceholder(p: Plan, defaults: Pick<PlanStoreState, "defaultHome" | "defaultSemester">): boolean {
+  return (
+    isPlaceholderId(p) &&
+    !p.ownerId &&
+    !p.readOnly &&
+    p.name === DEFAULT_PLAN.name &&
+    p.bag === DEFAULT_PLAN.bag &&
+    p.budget === null &&
+    !p.useLivePrices &&
+    (p.defaultTravelers ?? 1) === 1 &&
+    Object.keys(p.placements).length === 0 &&
+    !p.deletedAutoSlots?.length &&
+    (!p.home || p.home === defaults.defaultHome) &&
+    (!p.semester || sameJson(p.semester, defaults.defaultSemester)) &&
+    sameJson(p.slots ?? [], p.semester ? generateSlots(p.semester) : [])
+  );
+}
+
+/** Nothing in it yet, not even setup answers: never worth uploading. */
+function isBlank(p: Plan): boolean {
+  return !p.home && !p.semester && isUntouchedPlaceholder(p, { defaultHome: "", defaultSemester: undefined });
+}
+
+type PlanRefs = Pick<PlanStoreState, "plans" | "activeId" | "compareIds" | "pendingSyncIds">;
+
+/** Moves a never-saved plan to a new id in every place that refers to it. */
+function withRenamedPlan(s: PlanRefs, id: string, newId: string): PlanRefs {
+  const p = s.plans[id];
+  if (!p || p.ownerId) return s;
+  const plans = { ...s.plans, [newId]: { ...p, id: newId } };
+  delete plans[id];
+  const swap = (x: string) => (x === id ? newId : x);
+  return {
+    plans,
+    activeId: swap(s.activeId),
+    compareIds: s.compareIds.map(swap),
+    pendingSyncIds: s.pendingSyncIds.map(swap),
+  };
+}
+
+const sharingFields = (p: Plan): Partial<Plan> => ({
+  ownerId: p.ownerId,
+  shareViewToken: p.shareViewToken,
+  shareCollabToken: p.shareCollabToken,
+  collaboratorIds: p.collaboratorIds,
+});
+
+/** Merges server copies into local plans, newest edit wins -- but only between
+ * two copies of the SAME plan. A never-saved local plan that merely has the
+ * same id as an incoming one is moved to a new id, so both survive. */
+function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], userId: string | null): S {
+  let refs: PlanRefs = state;
+  for (const rp of remotePlans) {
+    const local = refs.plans[rp.id];
+    let next = rp;
+    if (local && !local.readOnly) {
+      const samePlan =
+        !!local.ownerId ||
+        // an earlier save reached the server but its reply got lost. A uid()
+        // can't clash with another of my plans; the fixed id can, so for that
+        // one the last edit has to match too.
+        (rp.ownerId === userId && (rp.id !== DEFAULT_ID || rp.updated === local.updated));
+      if (!samePlan) refs = withRenamedPlan(refs, rp.id, uid());
+      else if (local.updated >= rp.updated) next = { ...local, ...sharingFields(rp) };
+    }
+    refs = { ...refs, plans: { ...refs.plans, [rp.id]: next } };
+  }
+  return { ...state, ...refs };
+}
+
+const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
+
+const mayEdit = (p: Plan, userId: string | null) =>
+  !p.ownerId || p.ownerId === userId || !!(userId && p.collaboratorIds?.includes(userId));
+
+/** Plans whose latest edit the server doesn't have yet. Compares `updated`, not
+ * object identity: recording a successful save makes a new object without
+ * being an edit, and must not trigger another save. */
+export function plansToSave(s: Pick<PlanStoreState, "plans" | "savedUpdated" | "userId">): Plan[] {
+  return Object.values(s.plans).filter(
+    (p) => !p.readOnly && !isBlank(p) && mayEdit(p, s.userId) && (!p.ownerId || s.savedUpdated[p.id] !== p.updated)
+  );
+}
+
+const emptyAccount = (): AccountCopy => ({
+  plans: { [DEFAULT_ID]: DEFAULT_PLAN },
+  activeId: DEFAULT_ID,
+  compareIds: [],
+  pendingSyncIds: [],
+  defaultHome: NO_HOME,
+  defaultSemester: undefined,
+  defaultSlots: [],
+  defaultStudyingInEurope: true,
+  defaultCurrency: "USD",
+});
+
+const accountCopy = (s: PlanStoreState): AccountCopy => ({
+  plans: s.plans,
+  activeId: s.activeId,
+  compareIds: s.compareIds,
+  pendingSyncIds: s.pendingSyncIds,
+  defaultHome: s.defaultHome,
+  defaultSemester: s.defaultSemester,
+  defaultSlots: s.defaultSlots,
+  defaultStudyingInEurope: s.defaultStudyingInEurope,
+  defaultCurrency: s.defaultCurrency,
+});
+
+/** Whose plans are in this browser. Before lastUserId existed, saved plans
+ * still name their owner; if they're all someone else's, so is the rest. */
+function previousAccount(s: PlanStoreState, userId: string): string | null {
+  if (s.lastUserId) return s.lastUserId;
+  const saved = Object.values(s.plans).filter((p) => p.ownerId && !p.readOnly);
+  return saved.length && saved.every((p) => !mayEdit(p, userId)) ? saved[0].ownerId! : null;
+}
+
+/** Sets the previous account's plans aside and brings back this account's, if a
+ * different student signed in on this computer. */
+function withAccount(s: PlanStoreState, userId: string): PlanStoreState {
+  const previous = previousAccount(s, userId);
+  if (!previous || previous === userId) return s;
+  const guest = Object.fromEntries(s.guestPlanIds.filter((id) => s.plans[id]?.readOnly).map((id) => [id, s.plans[id]]));
+  const leaving = accountCopy(s);
+  leaving.plans = Object.fromEntries(Object.entries(s.plans).filter(([id]) => !guest[id]));
+  leaving.compareIds = s.compareIds.filter((id) => !guest[id]);
+  const { [userId]: returning, ...others } = s.otherAccounts;
+  const mine = returning ?? emptyAccount();
+  return {
+    ...s,
+    ...mine,
+    plans: { ...guest, ...mine.plans },
+    savedUpdated: {},
+    otherAccounts: { ...others, [previous]: leaving },
+  };
 }
 
 function newSlotId() {
@@ -339,6 +523,10 @@ export const usePlanStore = create<PlanStoreState>()(
       compareIds: [],
       userId: null,
       pendingSyncIds: [],
+      savedUpdated: {},
+      lastUserId: null,
+      otherAccounts: {},
+      guestPlanIds: [],
       defaultHome: NO_HOME,
       defaultSemester: undefined,
       defaultSlots: [],
@@ -660,30 +848,74 @@ export const usePlanStore = create<PlanStoreState>()(
 
       setUserId: (userId) => set({ userId }),
 
-      mergeRemote: (remotePlans) => {
+      mergeAccount: (userId, remotePlans) =>
         set((state) => {
-          const plans = { ...state.plans };
-          remotePlans.forEach((rp) => {
-            const local = plans[rp.id];
-            if (!local || rp.updated > local.updated) plans[rp.id] = rp;
-          });
-          return { plans };
-        });
+          let s = withAccount(state, userId);
+          const own = remotePlans.filter((p) => p.ownerId === userId).sort(newestFirst);
 
-        // A read-only plan (a friend's, added to Compare from a share link) is
-        // never among the account's own remote plans, so without the readOnly
-        // check it would look "local-only" here and get uploaded on every
-        // sign-in -- update_plan_data refuses it, and it then sat in the sync
-        // queue forever behind a permanent "Syncing 1 change…" pill.
-        const remoteById = new Map(remotePlans.map((p) => [p.id, p]));
-        return Object.values(get().plans)
-          .filter((p) => {
-            if (p.readOnly) return false;
-            const remote = remoteById.get(p.id);
-            return !remote || p.updated > remote.updated;
-          })
-          .map((p) => p.id);
+          // A new device opens on a blank plan. Once the account's real plans
+          // are here, that one goes and the latest real plan opens instead.
+          const spare = own.length ? Object.values(s.plans).filter((p) => isUntouchedPlaceholder(p, s)) : [];
+          if (spare.length) {
+            const gone = new Set(spare.map((p) => p.id));
+            const keep = (id: string) => !gone.has(id);
+            s = {
+              ...s,
+              plans: Object.fromEntries(Object.entries(s.plans).filter(([id]) => keep(id))),
+              activeId: keep(s.activeId) ? s.activeId : own[0].id,
+              compareIds: s.compareIds.filter(keep),
+              pendingSyncIds: s.pendingSyncIds.filter(keep),
+            };
+          }
+
+          s = withRemotePlans(s, remotePlans, userId);
+
+          // Rescue a first plan that could never be saved under the fixed id.
+          const first = s.plans[DEFAULT_ID];
+          if (first && !first.ownerId && !first.readOnly && !isBlank(first)) {
+            const newId = uid();
+            s = { ...s, ...withRenamedPlan(s, DEFAULT_ID, newId) };
+            s.plans = { ...s.plans, [newId]: { ...s.plans[newId], created: first.created || first.updated || Date.now() } };
+          }
+
+          return {
+            ...s,
+            savedUpdated: Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])),
+            userId,
+            lastUserId: userId,
+            guestPlanIds: [],
+          };
+        }),
+
+      mergeRemote: (remotePlans) => {
+        set((state) => ({
+          ...withRemotePlans(state, remotePlans, state.userId),
+          savedUpdated: { ...state.savedUpdated, ...Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])) },
+        }));
+        return plansToSave(get()).map((p) => p.id);
       },
+
+      renamePlanId: (id) => {
+        const p = get().plans[id];
+        if (!p || p.ownerId) return id;
+        const newId = uid();
+        set((state) => withRenamedPlan(state, id, newId));
+        return newId;
+      },
+
+      markSaved: (id, updated, patch) =>
+        set((state) => {
+          const p = state.plans[id];
+          if (!p) return state;
+          return {
+            plans: { ...state.plans, [id]: { ...p, ...patch } },
+            savedUpdated: { ...state.savedUpdated, [id]: updated },
+          };
+        }),
+
+      setPendingSync: (ids) => set((state) => (sameJson(state.pendingSyncIds, ids) ? state : { pendingSyncIds: ids })),
+
+      forgetAccount: () => set({ ...emptyAccount(), savedUpdated: {}, userId: null, lastUserId: null, guestPlanIds: [] }),
 
       patchPlan: (id, patch) =>
         set((state) => {
@@ -706,9 +938,19 @@ export const usePlanStore = create<PlanStoreState>()(
         }),
 
       addSharedPlan: (plan) =>
-        set((state) => ({
-          plans: { ...state.plans, [plan.id]: { ...plan, readOnly: true } },
-        })),
+        set((state) => {
+          const local = state.plans[plan.id];
+          // already here as a plan you can edit (your own link, or one you
+          // joined): a view-only copy would only take that away
+          if (local?.ownerId && !local.readOnly) return state;
+          // your own never-saved plan that happens to share the id: keep both
+          const refs = local && !local.readOnly ? withRenamedPlan(state, plan.id, uid()) : state;
+          return {
+            ...refs,
+            plans: { ...refs.plans, [plan.id]: { ...plan, readOnly: true } },
+            guestPlanIds: state.userId ? state.guestPlanIds : [...new Set([...state.guestPlanIds, plan.id])],
+          };
+        }),
 
       removeSharedPlan: (id) =>
         // read-only shared plans can never be the active plan (switchPlan
@@ -719,11 +961,6 @@ export const usePlanStore = create<PlanStoreState>()(
           delete next[id];
           return { plans: next, compareIds: state.compareIds.filter((cid) => cid !== id) };
         }),
-
-      markPendingSync: (ids) =>
-        set((state) => ({ pendingSyncIds: Array.from(new Set([...state.pendingSyncIds, ...ids])) })),
-      clearPendingSync: (ids) =>
-        set((state) => ({ pendingSyncIds: state.pendingSyncIds.filter((id) => !ids.includes(id)) })),
 
       // Seeds the store-wide "defaults for future new plans" AND, when the
       // currently-active plan is still genuinely unconfigured (no home, no
@@ -740,16 +977,20 @@ export const usePlanStore = create<PlanStoreState>()(
           const defaultSlots = semester ? generateSlots(semester) : [];
           const activeId = state.activeId;
           const active = state.plans[activeId];
-          let plans = state.plans;
+          let refs: PlanRefs = state;
           if (active && !active.home && !active.semester && semester) {
             const { slots, placements, deletedAutoSlots } = recomputeSlots(active, semester);
-            plans = {
-              ...state.plans,
-              [activeId]: { ...active, home, semester, slots, placements, deletedAutoSlots, updated: Date.now() },
-            };
+            const now = Date.now();
+            const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: now };
+            refs = { ...state, plans: { ...state.plans, [activeId]: filled } };
+            // no longer a blank placeholder, so it needs an id of its own
+            if (activeId === DEFAULT_ID) refs = withRenamedPlan(refs, DEFAULT_ID, uid());
           }
           return {
-            plans,
+            plans: refs.plans,
+            activeId: refs.activeId,
+            compareIds: refs.compareIds,
+            pendingSyncIds: refs.pendingSyncIds,
             defaultHome: home,
             defaultSemester: semester,
             defaultSlots,
@@ -769,6 +1010,9 @@ export const usePlanStore = create<PlanStoreState>()(
         activeId: state.activeId,
         compareIds: state.compareIds,
         pendingSyncIds: state.pendingSyncIds,
+        lastUserId: state.lastUserId,
+        otherAccounts: state.otherAccounts,
+        guestPlanIds: state.guestPlanIds,
         defaultHome: state.defaultHome,
         defaultSemester: state.defaultSemester,
         defaultSlots: state.defaultSlots,
