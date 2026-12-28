@@ -438,6 +438,45 @@ const compareCopy = (p: Plan): Plan => ({
   collaboratorIds: undefined,
 });
 
+/** The budget and the amounts paid are for the people who can edit a plan. The
+ * database leaves them out for everyone else; this also covers copies fetched or
+ * saved before it did. */
+function withoutAmounts(p: Plan): Plan {
+  const placements = Object.entries(p.placements ?? {}).map(([slotId, weekend]) => {
+    const rest = { ...weekend };
+    delete rest.actual;
+    return [slotId, rest];
+  });
+  return { ...p, budget: null, placements: Object.fromEntries(placements) };
+}
+
+const hasAmounts = (p: Plan) => p.budget != null || Object.values(p.placements ?? {}).some((w) => w?.actual);
+
+/** Takes them out of every view-only copy this browser has stored, for every
+ * account. Returns the same object if there were none. */
+function withoutViewOnlyAmounts<S extends Partial<Pick<PlanStoreState, "plans" | "otherAccounts">>>(state: S): S {
+  let changed = false;
+  const clean = (plans: Record<string, Plan>) =>
+    Object.fromEntries(
+      Object.entries(plans).map(([id, p]) => {
+        if (!p?.readOnly || !hasAmounts(p)) return [id, p];
+        changed = true;
+        return [id, withoutAmounts(p)];
+      })
+    );
+  const next = { ...state };
+  if (state.plans) next.plans = clean(state.plans);
+  if (state.otherAccounts) {
+    next.otherAccounts = Object.fromEntries(
+      Object.entries(state.otherAccounts).map(([id, copy]) => [id, { ...copy, plans: clean(copy.plans ?? {}) }])
+    );
+  }
+  return changed ? next : state;
+}
+
+// set while loading, so the cleaned copies get written back
+let strippedOnLoad = false;
+
 const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
 
 const mayEdit = (p: Plan, userId: string | null) =>
@@ -1095,7 +1134,7 @@ export const usePlanStore = create<PlanStoreState>()(
           const refs = local && !local.readOnly ? withRenamedPlan(state, plan.id, uid()) : state;
           return {
             ...refs,
-            plans: { ...refs.plans, [plan.id]: compareCopy(plan) },
+            plans: { ...refs.plans, [plan.id]: withoutAmounts(compareCopy(plan)) },
             guestPlanIds: state.userId ? state.guestPlanIds : [...new Set([...state.guestPlanIds, plan.id])],
           };
         }),
@@ -1188,6 +1227,19 @@ export const usePlanStore = create<PlanStoreState>()(
       //
       // version 5 -> 6: plans kept for Compare are stored one way (compareCopy).
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
+      // every load, whichever version (or older tab still open) saved it
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<PlanStoreState>;
+        const cleaned = withoutViewOnlyAmounts(saved);
+        strippedOnLoad = cleaned !== saved;
+        return { ...current, ...cleaned };
+      },
+      onRehydrateStorage: () => (state) => {
+        // Any change writes the store back to storage. Not after a failed load
+        // (no state), which would write over what couldn't be read. Loading can
+        // finish before usePlanStore exists, hence the wait.
+        if (state) queueMicrotask(() => strippedOnLoad && usePlanStore.setState({}));
+      },
     }
   )
 );
