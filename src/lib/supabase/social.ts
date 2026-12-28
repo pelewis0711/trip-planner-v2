@@ -24,25 +24,38 @@ export async function fetchOwnProfile(supabase: SupabaseClient, userId: string):
 
 export type SaveResult = { ok: true; row: PublicProfileRow } | { ok: false; error: { code?: string; message?: string } };
 
+/** The database checks these against each other, so they're written together. */
+const PAIRS = [["gender", "gender_custom"], ["abroad_start", "abroad_end"]];
+
 /** Create (with the 18+ confirmation) or update the caller's own profile.
+ * `savedDraft` is the profile the form started from, or null to create one. An
+ * update writes only what differs from it, so it can't undo other changes saved
+ * elsewhere in the meantime.
  * The database stamps the confirmation time and enforces every rule. */
 export async function saveOwnProfile(
   supabase: SupabaseClient,
   userId: string,
   draft: ProfileDraft,
-  opts: { isNew: boolean; avatarPath?: string | null }
+  opts: { savedDraft: ProfileDraft | null; avatarPath?: string | null }
 ): Promise<SaveResult> {
+  const before: Record<string, unknown> | null = opts.savedDraft && draftToColumns(opts.savedDraft);
+  const all: Record<string, unknown> = draftToColumns(draft);
+  const differs = (k: string) => !before || JSON.stringify(all[k]) !== JSON.stringify(before[k]);
   const cols = {
-    ...draftToColumns(draft),
+    ...Object.fromEntries(
+      Object.entries(all).filter(([k]) => (PAIRS.find((pair) => pair.includes(k)) ?? [k]).some(differs))
+    ),
     ...(opts.avatarPath !== undefined ? { avatar_path: opts.avatarPath } : {}),
   };
-  const query = opts.isNew
-    ? supabase
-        .from("public_profiles")
+  const table = supabase.from("public_profiles");
+  const query = !before
+    ? table
         .insert({ id: userId, ...cols, adult_confirmed_at: new Date().toISOString() })
         .select("*")
         .single()
-    : supabase.from("public_profiles").update(cols).eq("id", userId).select("*").single();
+    : Object.keys(cols).length
+      ? table.update(cols).eq("id", userId).select("*").single()
+      : table.select("*").eq("id", userId).single();
   const { data, error } = await query;
   if (error || !data) {
     console.error("Failed to save public profile", error);

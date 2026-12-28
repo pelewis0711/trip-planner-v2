@@ -43,6 +43,17 @@ export function withProfileChanges<T extends object>(userId: string, loaded: T):
   return Object.fromEntries(fresh) as T;
 }
 
+/** For a form that's already open and has just been loaded again: `open` is what's
+ * on screen and what it started from. Same rule as above, but reads typing off
+ * the screen first, so it survives even when storage is blocked. */
+export function reloadDraft<T extends object>(userId: string, open: { draft: T; loaded: T }, fresh: T): T {
+  const next = withProfileChanges(userId, fresh);
+  for (const k of Object.keys(fresh) as (keyof T)[]) {
+    if (!same(open.draft[k], open.loaded[k]) && same(open.loaded[k], fresh[k])) next[k] = open.draft[k];
+  }
+  return next;
+}
+
 export function clearProfileDraft() {
   try {
     sessionStorage.removeItem(KEY);

@@ -12,6 +12,7 @@ import EditProfilePage from "../page";
 const mocks = vi.hoisted(() => ({
   fetchOwnProfile: vi.fn(),
   saveOwnProfile: vi.fn(),
+  update: vi.fn(),
   authEvent: null as null | ((event: string, session: unknown) => void),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
@@ -29,6 +30,14 @@ vi.mock("@/lib/supabase/client", () => ({
       },
       signOut: async () => {},
     },
+    // What the real saveOwnProfile() sends.
+    from: () => ({
+      update: (columns: object) => {
+        mocks.update(columns);
+        return { eq: () => ({ select: () => ({ single: async () => ({ data: saved(columns), error: null }) }) }) };
+      },
+      select: () => ({ eq: () => ({ single: async () => ({ data: saved(), error: null }) }) }),
+    }),
   }),
 }));
 vi.mock("@/lib/supabase/settings", () => ({ fetchUserSettings: async () => null }));
@@ -61,6 +70,8 @@ async function leaveAndReturn() {
   await leave();
   await open();
 }
+/** What the sign-in library does when you switch back to the tab. */
+const returnToTab = () => act(async () => useAuthStore.setState({ user: account("a") }));
 const field = (selector: string) => container.querySelector<HTMLInputElement>(selector)!;
 async function type(selector: string, value: string) {
   const el = field(selector);
@@ -123,14 +134,6 @@ describe("typing on the profile form", () => {
     expect(field("[aria-label='Add a language']").value).toBe("");
   });
 
-  it("survives the sign-in refresh that happens when you switch back to the tab", async () => {
-    await open();
-    await type("#f-bio", "Half a sentence");
-    await act(async () => useAuthStore.setState({ user: account("a") }));
-    expect(field("#f-bio").value).toBe("Half a sentence");
-    expect(mocks.fetchOwnProfile).toHaveBeenCalledTimes(1);
-  });
-
   it("never ticks the 18+ box for you", async () => {
     await open();
     await type("#f-bio", "Hi");
@@ -184,6 +187,93 @@ describe("typing on the profile form", () => {
     await open();
     await type("#f-bio", "Hi");
     expect(field("#f-bio").value).toBe("Hi");
+  });
+});
+
+describe("a form left open while you switch to another tab or device", () => {
+  it("keeps typing and picks up what was saved elsewhere", async () => {
+    mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "Old", host_city: "Prague" }));
+    await open();
+    await type("#f-prog", "CEA");
+    await type("[aria-label='Add a language']", "Cze");
+    mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "Saved on phone", host_city: null }));
+    await returnToTab();
+    expect(field("#f-bio").value).toBe("Saved on phone");
+    expect(field("#f-city").value).toBe("");
+    expect(field("#f-prog").value).toBe("CEA");
+    expect(field("[aria-label='Add a language']").value).toBe("Cze");
+  });
+
+  it("keeps typing when the browser blocks storage", async () => {
+    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    mocks.fetchOwnProfile.mockImplementation(async () => saved());
+    await open();
+    await type("#f-bio", "Half a sentence");
+    await returnToTab();
+    expect(field("#f-bio").value).toBe("Half a sentence");
+  });
+
+  it("keeps typing on a profile that isn't created yet", async () => {
+    await open();
+    await type("#f-bio", "Half a sentence");
+    await act(async () => field("input[type=checkbox]").click());
+    await returnToTab();
+    expect(field("#f-bio").value).toBe("Half a sentence");
+    expect(field("input[type=checkbox]").checked).toBe(true);
+  });
+
+  it("keeps the form as it was when there's no connection on return", async () => {
+    mocks.fetchOwnProfile.mockResolvedValueOnce(saved({ bio: "Mine" }));
+    await open();
+    await type("#f-prog", "CEA");
+    await returnToTab(); // the load fails, which looks like "no profile"
+    expect(field("h1").textContent).toBe("Edit profile");
+    expect(field("#f-bio").value).toBe("Mine");
+    expect(field("#f-prog").value).toBe("CEA");
+  });
+
+  it("shows the saved profile once the connection is back", async () => {
+    await open();
+    expect(field("h1").textContent).toBe("Create your profile");
+    await type("#f-prog", "CEA");
+    mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "My saved bio" }));
+    await returnToTab();
+    expect(field("h1").textContent).toBe("Edit profile");
+    expect(field("#f-bio").value).toBe("My saved bio");
+    expect(field("#f-prog").value).toBe("CEA");
+  });
+
+  it("puts typing back when the form reopened without a connection, then got one", async () => {
+    mocks.fetchOwnProfile.mockResolvedValueOnce(saved({ bio: "Old" }));
+    await open();
+    await type("#f-bio", "New bio");
+    await leaveAndReturn(); // the load fails
+    expect(field("#f-bio").value).toBe("");
+    mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "Old" }));
+    await returnToTab();
+    expect(field("#f-bio").value).toBe("New bio");
+  });
+
+  it("saves only what was changed here, even if the tab never noticed the other save", async () => {
+    const real = await vi.importActual<typeof import("@/lib/supabase/social")>("@/lib/supabase/social");
+    mocks.saveOwnProfile.mockImplementation(real.saveOwnProfile);
+    mocks.fetchOwnProfile.mockImplementation(async () => saved({ bio: "Deleted on phone since", gender: "self_describe", gender_custom: "x" }));
+    await open();
+    await type("#f-prog", "CEA");
+    await click("Save changes");
+    expect(mocks.update.mock.calls).toEqual([[{ program: "CEA" }]]);
+    // These two are checked together by the database, so they go together.
+    await leaveAndReturn();
+    await type("[aria-label='Describe your gender']", "y");
+    await click("Save changes");
+    expect(mocks.update).toHaveBeenLastCalledWith({ gender: "self_describe", gender_custom: "y" });
+    // Nothing changed: nothing is written, and Save still works.
+    await leaveAndReturn();
+    await click("Save changes");
+    expect(mocks.update).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("Couldn't");
   });
 });
 

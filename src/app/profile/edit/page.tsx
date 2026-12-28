@@ -30,7 +30,7 @@ import {
   type PublicProfileRow,
 } from "@/lib/social/profile";
 import { PERSONAL_INTERESTS, TRAVEL_INTERESTS } from "@/data/interests";
-import { clearProfileDraft, keepProfileChange, withProfileChanges } from "@/lib/social/profileDraft";
+import { clearProfileDraft, keepProfileChange, reloadDraft, withProfileChanges } from "@/lib/social/profileDraft";
 import { AvatarError, resizeAvatar } from "@/lib/social/avatar";
 import Avatar from "@/components/social/Avatar";
 import Chip from "@/components/ui/Chip";
@@ -57,9 +57,9 @@ export default function EditProfilePage() {
 
 function EditProfileForm({ user }: { user: User }) {
   const router = useRouter();
-  const [existing, setExisting] = useState<PublicProfileRow | null>(null);
-  const [draft, setDraft] = useState<FormValues | null>(null);
-  const [loaded, setLoaded] = useState<FormValues | null>(null);
+  // `loaded` is what the form started from, `draft` what's on screen.
+  const [form, setForm] = useState<{ existing: PublicProfileRow | null; loaded: FormValues; draft: FormValues } | null>(null);
+  const { existing = null, loaded, draft } = form ?? {};
   const [adult, setAdult] = useState(false);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -71,36 +71,40 @@ function EditProfileForm({ user }: { user: User }) {
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Load: own profile if it exists, otherwise a draft prefilled from onboarding.
+  // Runs again each time the sign-in refreshes (such as switching back to this
+  // tab): that picks up anything saved elsewhere, and keeps what's typed here.
   useEffect(() => {
-    const show = (profile: ProfileDraft) => {
-      const values = { ...profile, new_language: "" };
-      setLoaded(values);
-      setDraft(withProfileChanges(user.id, values));
-    };
+    let cancelled = false;
     (async () => {
       const supabase = createClient();
       const [row, settings] = await Promise.all([fetchOwnProfile(supabase, user.id), fetchUserSettings(supabase, user.id)]);
-      if (row) {
-        setExisting(row);
-        show(rowToDraft(row));
-        return;
-      }
+      if (cancelled) return;
       const meta = user.user_metadata as { full_name?: string; name?: string } | undefined;
-      show({
-        ...EMPTY_DRAFT,
-        display_name: meta?.full_name ?? meta?.name ?? "",
-        host_city: settings?.home_city ?? "",
-        host_country: settings?.home_country ?? "",
-        host_university: settings?.host_university ?? "",
-        home_university: settings?.home_university ?? "",
-        abroad_start: settings?.default_semester?.start ?? "",
-        abroad_end: settings?.default_semester?.end ?? "",
+      const profile: ProfileDraft = row
+        ? rowToDraft(row)
+        : {
+            ...EMPTY_DRAFT,
+            display_name: meta?.full_name ?? meta?.name ?? "",
+            host_city: settings?.home_city ?? "",
+            host_country: settings?.home_country ?? "",
+            host_university: settings?.host_university ?? "",
+            home_university: settings?.home_university ?? "",
+            abroad_start: settings?.default_semester?.start ?? "",
+            abroad_end: settings?.default_semester?.end ?? "",
+          };
+      const loaded: FormValues = { ...profile, new_language: "" };
+      setForm((open) => {
+        if (!open) return { existing: row, loaded, draft: withProfileChanges(user.id, loaded) };
+        // No row now means the load failed (or there's still no profile):
+        // never swap a loaded form for a blank one.
+        if (!row && (open.existing || !settings)) return open;
+        return { existing: row, loaded, draft: reloadDraft(user.id, open, loaded) };
       });
     })();
-    // Once per account: `user` is a new object each time the sign-in refreshes
-    // (such as switching back to this tab), and reloading would erase typing.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user.id]);
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // Live "is this username free?" check, debounced.
   const normalized = draft ? normalizeUsername(draft.username) : "";
@@ -128,7 +132,7 @@ function EditProfileForm({ user }: { user: User }) {
   const lockDays = existing ? daysUntilUsernameChange(existing.username_changed_at) : 0;
   const usernameLocked = lockDays > 0;
   const change = (values: Partial<FormValues>) => {
-    setDraft({ ...draft, ...values });
+    setForm((open) => open && { ...open, draft: { ...open.draft, ...values } });
     for (const k of Object.keys(values) as (keyof FormValues)[]) keepProfileChange(user.id, k, loaded[k], values[k]);
   };
   const set = <K extends keyof ProfileDraft>(k: K, v: ProfileDraft[K]) => {
@@ -152,7 +156,7 @@ function EditProfileForm({ user }: { user: User }) {
   }
 
   async function save() {
-    if (!draft) return;
+    if (!draft || !loaded) return;
     const found = validateDraft(draft, { isNew, adultConfirmed: adult });
     if (availability === "taken" && !found.username) found.username = "That username is taken.";
     setErrors(found);
@@ -176,7 +180,7 @@ function EditProfileForm({ user }: { user: User }) {
       avatarPath = null;
     }
 
-    const result = await saveOwnProfile(supabase, user.id, draft, { isNew, avatarPath });
+    const result = await saveOwnProfile(supabase, user.id, draft, { savedDraft: existing ? loaded : null, avatarPath });
     setSaving(false);
     if (!result.ok) {
       if (avatarPath) await removeAvatarFile(supabase, avatarPath);
