@@ -1,8 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEFAULT_ID, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
-import { fetchProfileEmails } from "./profiles";
 import { planContent } from "@/lib/planMerge";
-import { planData, planToInsertRow, rowToPlan, rowToPlanWithEmails, savePlanData, type PlanRow } from "./sharing";
+import { fetchVisibleNames } from "./profiles";
+import { planData, planToInsertRow, rowToPlan, rowToPlanWithNames, savePlanData, type PlanRow } from "./sharing";
 
 // Copies plans between this browser and the account. AuthSync decides WHEN
 // (sign-in, after an edit, on reconnect); this decides WHAT.
@@ -82,7 +82,7 @@ async function updatePlan(supabase: SupabaseClient, userId: string, id: string):
     const editedAt = row.last_edited_at && new Date(row.last_edited_at).getTime();
     // usually nobody else has saved, and there is nothing to merge
     const current = !!local?.ownerId && !!store().knownCopies[id] && (local.lastEditedAt ?? null) === editedAt;
-    const server = current ? null : await rowToPlanWithEmails(supabase, row);
+    const server = current ? null : await rowToPlanWithNames(supabase, row);
     // signed out or deleted while we were asking
     if (store().userId !== userId || !store().plans[id]) return false;
     if (server) store().mergeRemote([server]);
@@ -157,13 +157,10 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
       return false;
     }
     const rows = [...(owned.data ?? []), ...(collaborated.data ?? [])] as PlanRow[];
-    const emails = await fetchProfileEmails(
-      supabase,
-      rows.flatMap((r) => [r.user_id, r.last_edited_by, ...(r.collaborator_ids ?? [])].filter((x): x is string => !!x))
-    );
+    const names = await fetchVisibleNames(supabase, rows.map((r) => r.last_edited_by), userId);
     if (!stillSignedIn(userId)) return false;
     toDelete.clear();
-    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, emails)));
+    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, names)));
     await saveNow();
     return true;
   }

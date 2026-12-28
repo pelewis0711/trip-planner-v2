@@ -4,7 +4,7 @@
 // budget, and placements. Mirrors v1's PLANS/ACTIVE model (reference-v1-app.html
 // :1742-1786) closely enough that exported .json plan files round-trip.
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
 import { TRIPS, type Trip } from "@/data/trips";
 import { isKnownCity } from "@/lib/resolveHome";
 import type { BagOption } from "@/lib/calc/pricing";
@@ -71,7 +71,7 @@ export interface Plan {
   shareViewToken?: string | null;
   shareCollabToken?: string | null;
   collaboratorIds?: string[];
-  lastEditedBy?: string | null; // email, for display
+  lastEditedBy?: string | null; // a name or role to show, never an email
   lastEditedAt?: number | null;
 }
 
@@ -535,6 +535,36 @@ export function migratePlanToSlots(plan: Plan): Plan {
   });
   const slots = [...newSlots, ...keptLegacySlots].sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1]);
   return { ...plan, semester: DEFAULT_SEMESTER, slots, placements };
+}
+
+type Kept = Pick<PlanStoreState, "knownCopies" | "otherAccounts">;
+
+/** This browser's storage, for when it's full (writing then throws, which used
+ * to stop whatever was going on, saving to the account included). The
+ * remembered account copies go first: plans still merge without them, just less
+ * exactly. If even that doesn't fit, edits carry on in memory and still save to
+ * the account. */
+function planStorage<S extends Kept>(): PersistStorage<S> | undefined {
+  const storage = createJSONStorage<S>(() => window.localStorage);
+  if (!storage) return undefined;
+  return {
+    ...storage,
+    setItem: (name, value) => {
+      try {
+        return storage.setItem(name, value);
+      } catch {
+        // fall through to the smaller version
+      }
+      const otherAccounts = Object.fromEntries(
+        Object.entries(value.state.otherAccounts).map(([id, copy]) => [id, { ...copy, knownCopies: {} }])
+      );
+      try {
+        return storage.setItem(name, { ...value, state: { ...value.state, knownCopies: {}, otherAccounts } });
+      } catch (e) {
+        console.error("This browser's storage is full: plans aren't being kept on this device", e);
+      }
+    },
+  };
 }
 
 export const usePlanStore = create<PlanStoreState>()(
@@ -1036,8 +1066,9 @@ export const usePlanStore = create<PlanStoreState>()(
       dismissPrivacyNotice: () => set({ privacyNoticeSeen: true }),
     }),
     {
+      storage: planStorage(),
       name: "activePlan",
-      version: 4,
+      version: 5,
       partialize: (state) => ({
         plans: state.plans,
         activeId: state.activeId,
@@ -1064,6 +1095,9 @@ export const usePlanStore = create<PlanStoreState>()(
       // version 3 -> 4 (Phase 26): picked activities move from booleans by
       // list position to permanent activity ids. Also runs after the older
       // steps, so it covers every starting version.
+      //
+      // version 4 -> 5: lastEditedBy holds a name or role; an address saved
+      // there by an earlier version is dropped, in every account's copy.
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
     }
   )
@@ -1072,7 +1106,22 @@ export const usePlanStore = create<PlanStoreState>()(
 /** The persist migration, exported so tests run exactly what the app runs
  * (Zustand's persist API isn't attached without browser storage). */
 export function migratePersistedPlans(persisted: unknown, version: number): PlanStoreState {
-  return withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version)));
+  return withEditorNames(withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version))));
+}
+
+/** The next account load fills the name in again. */
+function withEditorNames(state: PlanStoreState): PlanStoreState {
+  const clean = (plans: Record<string, Plan>) =>
+    Object.fromEntries(
+      Object.entries(plans ?? {}).map(([id, p]) => [id, p?.lastEditedBy?.includes("@") ? { ...p, lastEditedBy: null } : p])
+    );
+  const next = { ...state, plans: clean(state.plans) };
+  if (state.otherAccounts) {
+    next.otherAccounts = Object.fromEntries(
+      Object.entries(state.otherAccounts).map(([id, copy]) => [id, { ...copy, plans: clean(copy.plans) }])
+    );
+  }
+  return next;
 }
 
 function withActivityIds(state: PlanStoreState): PlanStoreState {

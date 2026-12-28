@@ -977,6 +977,8 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - Weekend ids (`w5`) are only a count, so when the semester differs weekends are matched by **date**, never by id.
 - Newest `updated` still decides which plans need saving, but no longer which copy wins.
 
+- `knownCopies` and `mergeNotices` never hold who edited (no names, no addresses). When browser storage is full, `planStorage()` in `plan.ts` drops `knownCopies` first, and never throws: a throw there would stop the save to the account.
+
 **Known limit**: a tab still running the app from before this change overwrites as before, until it's reloaded.
 
 ## Trip photos from Wikimedia Commons (branch `trip-photos`)

@@ -3,7 +3,8 @@
 import Icon from "@/components/ui/Icon";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { fetchProfileEmails } from "@/lib/supabase/profiles";
+import type { Plan } from "@/lib/store/plan";
+import { fetchVisibleNames, personLabel } from "@/lib/supabase/profiles";
 import {
   fetchVotes,
   setVote,
@@ -28,17 +29,18 @@ function timeAgo(iso: string): string {
 }
 
 export default function SlotCollab({
-  planId,
+  plan,
   slotId,
   userId,
 }: {
-  planId: string;
+  plan: Pick<Plan, "id" | "ownerId" | "collaboratorIds">;
   slotId: string;
   userId: string;
 }) {
+  const planId = plan.id;
   const [votes, setVotes] = useState<VoteRow[]>([]);
   const [comments, setComments] = useState<CommentRow[]>([]);
-  const [emails, setEmails] = useState<Map<string, string>>(new Map());
+  const [names, setNames] = useState<Map<string, string>>(new Map());
   const [draft, setDraft] = useState("");
   const [posting, setPosting] = useState(false);
 
@@ -50,14 +52,14 @@ export default function SlotCollab({
         if (cancelled) return;
         setVotes(v);
         setComments(c);
-        const ids = [...v.map((x) => x.user_id), ...c.map((x) => x.user_id)];
-        setEmails(await fetchProfileEmails(supabase, ids));
+        const found = await fetchVisibleNames(supabase, c.map((x) => x.user_id), userId);
+        if (!cancelled) setNames(found);
       }
     );
     return () => {
       cancelled = true;
     };
-  }, [planId, slotId]);
+  }, [planId, slotId, userId]);
 
   const myVote = votes.find((v) => v.user_id === userId)?.emoji ?? null;
   const counts = new Map<string, number>();
@@ -84,10 +86,6 @@ export default function SlotCollab({
     if (saved) {
       setComments((c) => [...c, saved]);
       setDraft("");
-      if (!emails.has(userId)) {
-        const e = await fetchProfileEmails(supabase, [userId]);
-        setEmails((prev) => new Map([...prev, ...e]));
-      }
     }
   };
 
@@ -125,7 +123,7 @@ export default function SlotCollab({
         {comments.map((c) => (
           <div key={c.id} className="flex items-start justify-between gap-2 text-sm">
             <div>
-              <span className="font-semibold text-ink">{emails.get(c.user_id) ?? "Someone"}</span>{" "}
+              <span className="font-semibold text-ink">{c.user_id === userId ? "You" : personLabel(c.user_id, names, plan)}</span>{" "}
               <span className="text-muted">{timeAgo(c.created_at)}</span>
               <div className="text-ink">{c.body}</div>
             </div>

@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
-import { usePlanStore, type Plan } from "@/lib/store/plan";
+import { migratePersistedPlans, usePlanStore, type Plan } from "@/lib/store/plan";
 import { DEFAULT_SEMESTER } from "@/lib/calc/semester";
 import { mergePlanContent, planContent, type PlanContent } from "@/lib/planMerge";
+import { downloadPlanJson } from "@/lib/planIO";
 import { q, syncClient } from "./syncClient";
 
 // Two people (or one person on two devices) with the same plan open. Saving
@@ -333,6 +334,42 @@ it("another student on the same computer never sees the notices or the remembere
   });
   expect(notices(b)).toHaveLength(1);
   expect(trips(b.plan(), "w3")).toEqual(["budapest", "rome"]);
+});
+
+describe("other people's email addresses", () => {
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("are in nothing this browser stores, shows or exports", async () => {
+    // a browser that last ran a version which kept addresses, with an unsaved edit
+    await b.at(() => {
+      store().addStop("w3", "rome");
+      const old = copy(store());
+      old.plans[ID].lastEditedBy = "a@illinois.edu";
+      old.otherAccounts = { [C]: { ...copy(initial), plans: { x: { ...old.plans[ID], id: "x" } } } };
+      usePlanStore.setState({ ...initial, ...migratePersistedPlans(old, 4) }, true);
+    });
+    // clashes, so there's a merge, a remembered copy and notices
+    await a.editAndSave(() => (store().addStop("w3", "budapest"), store().setBudget(800)));
+    b.opts.loseReply = true;
+    await b.open(); // the remembered copy now also has a sent one
+    expect(b.state().knownCopies[ID].sent).toBeTruthy();
+    expect(notices(b)).toHaveLength(1);
+    expect(JSON.stringify(b.state())).not.toContain("@");
+    await b.save();
+    await settles();
+    for (const x of [a, b]) {
+      expect(JSON.stringify(x.state())).not.toContain("@");
+      expect(Object.keys(x.state().knownCopies[ID].base)).not.toContain("lastEditedBy");
+    }
+
+    const files: string[] = [];
+    vi.stubGlobal("Blob", class { constructor(parts: string[]) { files.push(...parts); } });
+    vi.stubGlobal("URL", { createObjectURL: () => "", revokeObjectURL: () => {} });
+    vi.stubGlobal("document", { createElement: () => ({ click() {}, remove() {} }), body: { appendChild() {} } });
+    downloadPlanJson(b.plan());
+    expect(files).toHaveLength(1);
+    expect(files[0]).not.toMatch(/@|lastEditedBy|knownCopies|mergeNotices/);
+  });
 });
 
 describe("the database function", () => {

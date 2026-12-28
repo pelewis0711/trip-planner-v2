@@ -1,127 +1,69 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchProfileEmails, fetchSharedOwnerEmail } from "../profiles";
+import { fetchVisibleNames, personLabel } from "../profiles";
 
-// Covers the TypeScript side of 0009_lock_down_profiles.sql, plus source-level
-// guards so the user-enumeration hole can't be reopened by accident.
-//
-// What this does NOT cover, stated plainly: the RLS policy itself. Vitest runs
-// in a plain node environment with no database, so nothing here proves Postgres
-// actually refuses a stranger's profile read -- that has to be checked against
-// a real Supabase instance as two different users. These tests only prove the
-// client code calls the right thing and degrades safely.
+// The client side of names on shared plans, plus source-level guards. The
+// database side runs against the real migrations in sharedNames.test.ts.
 
-type Row = { id: string; email: string | null };
+type Result = { data?: { id: string; display_name: string }[]; error?: { message: string } };
 
-interface FakeOpts {
-  rows?: Row[];
-  selectError?: boolean;
-  rpcData?: string | null;
-  rpcError?: boolean;
-}
-
-interface Spy {
-  queriedIds?: string[];
-  rpcName?: string;
-  rpcArgs?: Record<string, unknown>;
-  queried: boolean;
-}
-
-/** Minimal stand-in for the only two client shapes these helpers use:
- *   supabase.from(t).select(c).in(col, vals) -> { data, error }
- *   supabase.rpc(fn, args)                   -> { data, error }  */
-function fakeClient(opts: FakeOpts, spy: Spy): SupabaseClient {
+function fakeClient(result: Result | Error) {
+  const calls: unknown[][] = [];
   const client = {
-    from: () => ({
-      select: () => ({
-        in: (...args: unknown[]) => {
-          spy.queried = true;
-          spy.queriedIds = args[1] as string[];
-          return Promise.resolve({
-            data: opts.selectError ? null : (opts.rows ?? []),
-            error: opts.selectError ? { message: "denied" } : null,
-          });
-        },
-      }),
-    }),
-    rpc: (fn: string, args: Record<string, unknown>) => {
-      spy.rpcName = fn;
-      spy.rpcArgs = args;
-      return Promise.resolve({
-        data: opts.rpcError ? null : (opts.rpcData ?? null),
-        error: opts.rpcError ? { message: "denied" } : null,
-      });
+    rpc: (...args: unknown[]) => {
+      calls.push(args);
+      return result instanceof Error ? Promise.reject(result) : Promise.resolve(result);
     },
-  };
-  return client as unknown as SupabaseClient;
+  } as unknown as SupabaseClient;
+  return { client, calls };
 }
 
-const newSpy = (): Spy => ({ queried: false });
-
-describe("fetchProfileEmails", () => {
-  it("returns an empty map and never queries when given no ids", async () => {
-    const spy = newSpy();
-    const out = await fetchProfileEmails(fakeClient({}, spy), []);
-    expect(out.size).toBe(0);
-    expect(spy.queried).toBe(false);
+describe("fetchVisibleNames", () => {
+  it("never asks when there's nobody else to look up", async () => {
+    const { client, calls } = fakeClient({ data: [] });
+    expect((await fetchVisibleNames(client, [], null)).size).toBe(0);
+    expect([...(await fetchVisibleNames(client, ["me", null], "me"))]).toEqual([["me", "You"]]);
+    expect(calls).toEqual([]);
   });
 
-  it("de-duplicates ids and drops empty ones before querying", async () => {
-    const spy = newSpy();
-    await fetchProfileEmails(fakeClient({ rows: [] }, spy), ["a", "a", "", "b"]);
-    expect(spy.queriedIds).toEqual(["a", "b"]);
+  it("de-duplicates ids and drops empty ones", async () => {
+    const { client, calls } = fakeClient({ data: [] });
+    await fetchVisibleNames(client, ["a", "a", "", null, "me", "b"], "me");
+    expect(calls).toEqual([["get_visible_names", { p_ids: ["a", "b"] }]]);
   });
 
-  it("maps returned rows to id -> email", async () => {
-    const spy = newSpy();
-    const out = await fetchProfileEmails(
-      fakeClient({ rows: [{ id: "a", email: "a@x.com" }, { id: "b", email: "b@x.com" }] }, spy),
-      ["a", "b"]
-    );
-    expect(out.get("a")).toBe("a@x.com");
-    expect(out.get("b")).toBe("b@x.com");
+  it("maps ids to names and leaves out anyone withheld", async () => {
+    const { client } = fakeClient({ data: [{ id: "a", display_name: "Ana" }] });
+    const names = await fetchVisibleNames(client, ["a", "b"], null);
+    expect([...names]).toEqual([["a", "Ana"]]);
   });
 
-  // The 0009 policy returns *fewer* rows than were asked for rather than
-  // erroring, so a caller asking about someone it turns out not to share a
-  // plan with must simply see that id missing -- not a crash.
-  it("silently omits ids the narrowed policy withholds", async () => {
-    const spy = newSpy();
-    const out = await fetchProfileEmails(
-      fakeClient({ rows: [{ id: "a", email: "a@x.com" }] }, spy),
-      ["a", "stranger"]
-    );
-    expect(out.get("a")).toBe("a@x.com");
-    expect(out.has("stranger")).toBe(false);
-    expect(out.get("stranger") ?? null).toBeNull();
+  it("leaves out a profile name that is an email address", async () => {
+    const { client } = fakeClient({ data: [{ id: "a", display_name: "a@x.edu" }] });
+    expect((await fetchVisibleNames(client, ["a"], null)).size).toBe(0);
   });
 
-  it("returns an empty map instead of throwing when the query is refused", async () => {
-    const spy = newSpy();
-    const out = await fetchProfileEmails(fakeClient({ selectError: true }, spy), ["a"]);
-    expect(out.size).toBe(0);
+  it.each([
+    ["refused or not there yet", { error: { message: "denied" } }],
+    ["offline", new Error("Failed to fetch")],
+  ])("is empty instead of throwing when the lookup is %s", async (_, result) => {
+    expect((await fetchVisibleNames(fakeClient(result).client, ["a"], null)).size).toBe(0);
   });
 });
 
-describe("fetchSharedOwnerEmail", () => {
-  it("calls the token-scoped RPC and returns the owner's email", async () => {
-    const spy = newSpy();
-    const email = await fetchSharedOwnerEmail(fakeClient({ rpcData: "owner@x.com" }, spy), "tok123");
-    expect(email).toBe("owner@x.com");
-    expect(spy.rpcName).toBe("get_shared_plan_owner_email");
-    expect(spy.rpcArgs).toEqual({ p_token: "tok123" });
-  });
-
-  it("returns null for an unknown or expired token", async () => {
-    const spy = newSpy();
-    expect(await fetchSharedOwnerEmail(fakeClient({ rpcData: null }, spy), "nope")).toBeNull();
-  });
-
-  it("returns null instead of throwing when the RPC is refused (e.g. signed out)", async () => {
-    const spy = newSpy();
-    expect(await fetchSharedOwnerEmail(fakeClient({ rpcError: true }, spy), "tok")).toBeNull();
+describe("personLabel", () => {
+  const plan = { ownerId: "o", collaboratorIds: ["a", "b"] };
+  const names = new Map([["b", "Bea"]]);
+  it.each([
+    ["b", "Bea"],
+    ["o", "Plan owner"],
+    ["a", "Collaborator 1"],
+    ["left", "A collaborator"],
+  ])("%s -> %s", (id, label) => expect(personLabel(id, names, plan)).toBe(label));
+  it("doesn't number an only collaborator", () => {
+    expect(personLabel("a", names, { ownerId: "o", collaboratorIds: ["a"] })).toBe("A collaborator");
   });
 });
 
@@ -171,11 +113,15 @@ describe("pre-launch: profiles table is not world-readable", () => {
     expect(fn).toContain("limit 1");
   });
 
-  it("the share page uses the token-scoped helper, not a direct profiles read", () => {
-    expect(sharePage).toContain("fetchSharedOwnerEmail");
-    // That file's comment names the old helper on purpose, to explain why it
-    // isn't used -- so match on an actual import or call, not a bare mention.
-    expect(sharePage).not.toMatch(/import\s*\{[^}]*fetchProfileEmails/);
-    expect(sharePage).not.toMatch(/fetchProfileEmails\s*\(/);
+  it("no page or component reads the profiles table; names come from fetchVisibleNames", () => {
+    expect(sharePage).toContain("fetchVisibleNames");
+    const files = (readdirSync(join(root, "src"), { recursive: true }) as string[]).filter(
+      (f) => /\.tsx?$/.test(f) && !f.includes("__tests__") && !f.startsWith("app/api")
+    );
+    expect(files.length).toBeGreaterThan(50);
+    for (const f of files) {
+      const text = readFileSync(join(root, "src", f), "utf8");
+      expect(text, f).not.toMatch(/from\(\s*["'`]profiles["'`]\s*\)|get_shared_plan_owner_email/);
+    }
   });
 });

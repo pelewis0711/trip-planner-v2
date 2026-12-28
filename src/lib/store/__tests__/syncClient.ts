@@ -68,7 +68,7 @@ export function syncClient(db: PGlite, user: string) {
     rpc: (fn: string, args: Record<string, unknown>) =>
       run(
         fn,
-        `select * from ${fn}(${Object.entries(args).map(([k, v]) => `${k} => ${q(v)}${k === "p_data" ? "::jsonb" : ""}`).join(",")})`,
+        `select * from ${fn}(${Object.entries(args).map(([k, v]) => `${k} => ${Array.isArray(v) ? `'{${v.join(",")}}'` : q(v)}${k === "p_data" ? "::jsonb" : ""}`).join(",")})`,
         String(args.p_id)
       ),
   } as unknown as SupabaseClient;
