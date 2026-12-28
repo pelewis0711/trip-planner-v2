@@ -953,7 +953,7 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - Never rename a plan that has an `ownerId`; never merge by id alone (`withRemotePlans`). A never-saved plan sharing an id with an incoming one moves to a new id, so both survive.
 - What needs saving = `plansToSave()`: the plan's `updated` differs from `savedUpdated`. Not object identity, which caused an endless save loop. Real edits must bump `updated`; `patchPlan`/`markSaved` must not.
 - `src/lib/supabase/planSync.ts` holds what to save (one request per plan, one run at a time, `23505` = adopt if the row is ours, else a new id, once). `AuthSync` only decides when.
-- `planData()` is the one list of saved plan fields; it now includes `useLivePrices` and `defaultTravelers`.
+- `planFields()` (`planMerge.ts`, used by `planData()`) is the one list of saved plan fields; it includes `useLivePrices` and `defaultTravelers`.
 
 **Parker's choices (Dec 27, 2026)**
 - *Second device*: an untouched first plan (blank, or only auto-filled from setup) is dropped if the account has real plans, and the latest own plan opens. Any trip, note, budget, rename or deleted weekend keeps it.
@@ -963,6 +963,21 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 **Known limits**: on a browser two accounts already shared before this shipped, an unsaved plan can't be traced to its owner if both have saved plans there; it goes to whoever signs in. Two devices with never-saved copies, where the empty one reconnects first, leave an extra empty plan. Plans in cleared browsers can't be recovered.
 
 **After release** (read-only): count `user_settings` rows with no `plans` row. It was 5, and drops only as those students reopen the site in the same browser. Don't create plans for them.
+
+## Saving a plan two people edit (branch `fix-plan-saving`)
+
+**Bug**: every save replaced the whole plan, so whoever saved last from an older copy erased the other person's trips (or the same person's, from another device).
+
+**Rules now — keep them**
+- **Never overwrite a saved plan blindly.** `updatePlan` (`planSync.ts`) reads the account's copy, merges, then saves with `save_plan_if_unchanged`, which does nothing if someone saved in between; then it reads and merges again, at most 5 times, and otherwise waits for the 30 s retry. Without that function (SQL not run) it falls back to `update_plan_data`, which still merges but can't catch a save in the split second between read and write. Keep `update_plan_data` for older cached copies of the app.
+- `src/lib/planMerge.ts` does the merging, three ways: this browser's copy, the account's copy, and `knownCopies` (the account's copy as this browser last knew it, plus a save whose answer never came). Without that third copy a removed trip and a trip someone else added look the same. `knownCopies` is saved with the plans; a persist migration that reshapes plans must reshape it too, in `otherAccounts` as well.
+- A new Plan field goes in `planFields()` AND `mergePlanContent()`. A test fails if one is missed.
+- A change on one side only is kept, removals included. Same thing changed on both sides: different trips in one weekend are both kept; for a single value (budget, nights, a note) the copy saved first stays. A weekend with a trip in it is never dropped.
+- Anything not kept, or combined, goes in `mergeNotices`, shown by `MergeNotices.tsx` until dismissed. Never drop an edit without one.
+- Weekend ids (`w5`) are only a count, so when the semester differs weekends are matched by **date**, never by id.
+- Newest `updated` still decides which plans need saving, but no longer which copy wins.
+
+**Known limit**: a tab still running the app from before this change overwrites as before, until it's reloaded.
 
 ## Trip photos from Wikimedia Commons (branch `trip-photos`)
 

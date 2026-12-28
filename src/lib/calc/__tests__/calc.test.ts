@@ -308,6 +308,7 @@ describe("Account-sync fix: slots/deletedAutoSlots round-trip through Supabase i
       collaborator_ids: [],
       last_edited_by: null,
       last_edited_at: null,
+      updated_at: "2027-01-01T00:00:00+00:00",
     };
   }
 

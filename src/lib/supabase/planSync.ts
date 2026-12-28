@@ -1,7 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEFAULT_ID, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
 import { fetchProfileEmails } from "./profiles";
-import { planData, planToInsertRow, rowToPlan, savePlanData, type PlanRow } from "./sharing";
+import { planContent } from "@/lib/planMerge";
+import { planData, planToInsertRow, rowToPlan, rowToPlanWithEmails, savePlanData, type PlanRow } from "./sharing";
 
 // Copies plans between this browser and the account. AuthSync decides WHEN
 // (sign-in, after an edit, on reconnect); this decides WHAT.
@@ -27,7 +28,7 @@ async function createPlan(supabase: SupabaseClient, userId: string, plan: Plan):
     if (!error) {
       const row = (data as PlanRow[] | null)?.[0];
       if (!row) return false;
-      adopt(row, p.updated);
+      adopt(row, p);
       // deleted here while the save was on its way
       if (store().userId === userId && !store().plans[p.id]) await deletePlans(supabase, [p.id]);
       return true;
@@ -43,9 +44,7 @@ async function createPlan(supabase: SupabaseClient, userId: string, plan: Plan):
     if (found.error) return false;
     const row = (found.data as PlanRow[] | null)?.[0];
     if (row?.user_id === userId) {
-      adopt(row, row.data.updated);
-      const current = store().plans[p.id];
-      return !current || current.updated === row.data.updated || updatePlan(supabase, current);
+      return updatePlan(supabase, userId, p.id);
     }
     const renamed = withNewId();
     if (!renamed) return false;
@@ -54,9 +53,9 @@ async function createPlan(supabase: SupabaseClient, userId: string, plan: Plan):
   return false;
 }
 
-function adopt(row: PlanRow, updated: number) {
+function adopt(row: PlanRow, sent: Plan) {
   const saved = rowToPlan(row, new Map());
-  usePlanStore.getState().markSaved(row.id, updated, {
+  usePlanStore.getState().markSaved(row.id, sent, {
     ownerId: saved.ownerId,
     shareViewToken: saved.shareViewToken,
     shareCollabToken: saved.shareCollabToken,
@@ -64,14 +63,40 @@ function adopt(row: PlanRow, updated: number) {
   });
 }
 
-async function updatePlan(supabase: SupabaseClient, p: Plan): Promise<boolean> {
-  const saved = await savePlanData(supabase, p.id, p.name, planData(p));
-  if (!saved) return false;
-  usePlanStore.getState().markSaved(p.id, p.updated, {
-    lastEditedBy: saved.lastEditedBy,
-    lastEditedAt: saved.lastEditedAt,
-  });
-  return true;
+// Someone would have to save in the same split second this many times in a row.
+const MAX_TRIES = 5;
+
+/** Reads the account's copy, merges anything saved by someone else, and saves
+ * the result -- never a blind overwrite. If somebody saves in between, goes
+ * round again; after MAX_TRIES the plan stays pending for the 30 s retry. */
+async function updatePlan(supabase: SupabaseClient, userId: string, id: string): Promise<boolean> {
+  const store = usePlanStore.getState;
+  for (let attempt = 0; attempt < MAX_TRIES; attempt++) {
+    const { data, error } = await supabase.from("plans").select("*").eq("id", id);
+    const row = (data as PlanRow[] | null)?.[0];
+    if (error || !row) {
+      console.error("Couldn't read the saved copy of a plan", error);
+      return false;
+    }
+    const local = store().plans[id];
+    const editedAt = row.last_edited_at && new Date(row.last_edited_at).getTime();
+    // usually nobody else has saved, and there is nothing to merge
+    const current = !!local?.ownerId && !!store().knownCopies[id] && (local.lastEditedAt ?? null) === editedAt;
+    const server = current ? null : await rowToPlanWithEmails(supabase, row);
+    // signed out or deleted while we were asking
+    if (store().userId !== userId || !store().plans[id]) return false;
+    if (server) store().mergeRemote([server]);
+
+    const p = plansToSave(store()).find((x) => x.id === id);
+    if (!p) return true;
+    store().markSending(id, planContent(p));
+    const saved = await savePlanData(supabase, id, p.name, planData(p), row.updated_at);
+    if (!saved) return false;
+    if (saved === "changed") continue;
+    store().markSaved(id, p, { lastEditedBy: saved.lastEditedBy, lastEditedAt: saved.lastEditedAt });
+    return true;
+  }
+  return false;
 }
 
 async function deletePlans(supabase: SupabaseClient, ids: string[]): Promise<boolean> {
@@ -106,7 +131,7 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
     // Each plan is its own request, so one that's refused can't hold up the rest.
     const results = await Promise.all(
       plansToSave(usePlanStore.getState()).map((p) =>
-        (p.ownerId ? updatePlan(supabase, p) : createPlan(supabase, userId, p)).catch((e) => {
+        (p.ownerId ? updatePlan(supabase, userId, p.id) : createPlan(supabase, userId, p)).catch((e) => {
           console.error("Failed to save plan", e);
           return false;
         })

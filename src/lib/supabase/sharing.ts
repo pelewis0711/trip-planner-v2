@@ -3,6 +3,7 @@ import type { Plan } from "@/lib/store/plan";
 import { generateSlots, planWithoutStPatricks } from "@/lib/calc/semester";
 import { fetchProfileEmails } from "./profiles";
 import { placementsWithActivityIds } from "@/lib/calc/activities";
+import { planFields } from "@/lib/planMerge";
 
 export interface PlanRow {
   id: string;
@@ -17,6 +18,7 @@ export interface PlanRow {
   collaborator_ids: string[];
   last_edited_by: string | null;
   last_edited_at: string | null;
+  updated_at: string;
 }
 
 export function rowToPlan(row: PlanRow, emails: Map<string, string>): Plan {
@@ -61,19 +63,7 @@ export async function rowToPlanWithEmails(supabase: SupabaseClient, row: PlanRow
 /** The part of a plan stored in its row's `data`. Used for both creating and
  * updating, so a new Plan field can't be saved by one and dropped by the other. */
 export function planData(p: Plan): PlanRow["data"] {
-  return {
-    home: p.home,
-    bag: p.bag,
-    budget: p.budget,
-    placements: p.placements,
-    created: p.created,
-    updated: p.updated,
-    semester: p.semester,
-    slots: p.slots,
-    deletedAutoSlots: p.deletedAutoSlots,
-    useLivePrices: p.useLivePrices,
-    defaultTravelers: p.defaultTravelers,
-  };
+  return { ...planFields(p), created: p.created, updated: p.updated };
 }
 
 /** Row for creating a brand-new plan (owner-only INSERT — sharing columns
@@ -88,12 +78,11 @@ export function planToInsertRow(userId: string, p: Plan) {
   };
 }
 
-async function callPlanRpc(
+async function planFromReply(
   supabase: SupabaseClient,
   fn: string,
-  args: Record<string, unknown>
+  { data, error }: { data: unknown; error: unknown }
 ): Promise<Plan | null> {
-  const { data, error } = await supabase.rpc(fn, args);
   if (error) {
     console.error(`${fn} failed`, error);
     return null;
@@ -102,6 +91,9 @@ async function callPlanRpc(
   if (!row) return null;
   return rowToPlanWithEmails(supabase, row);
 }
+
+const callPlanRpc = async (supabase: SupabaseClient, fn: string, args: Record<string, unknown>) =>
+  planFromReply(supabase, fn, await supabase.rpc(fn, args));
 
 export const enableViewShare = (supabase: SupabaseClient, planId: string) =>
   callPlanRpc(supabase, "enable_view_share", { p_id: planId });
@@ -121,5 +113,23 @@ export const getSharedPlan = (supabase: SupabaseClient, token: string) =>
 export const joinPlanAsCollaborator = (supabase: SupabaseClient, token: string) =>
   callPlanRpc(supabase, "join_plan_as_collaborator", { p_token: token });
 
-export const savePlanData = (supabase: SupabaseClient, id: string, name: string, data: PlanRow["data"]) =>
-  callPlanRpc(supabase, "update_plan_data", { p_id: id, p_name: name, p_data: data });
+const NO_SUCH_FUNCTION = "PGRST202";
+
+/** Saves a plan only if the account's copy is still the one read at `seen` (its
+ * `updated_at`). "changed" means someone saved in between: read, merge, retry.
+ * Until 20261228050000_save_plan_if_unchanged.sql has been run it falls back to
+ * the older save, which can't check, so only a save landing in the moment
+ * between our read and our write can still be overwritten. */
+export async function savePlanData(
+  supabase: SupabaseClient,
+  id: string,
+  name: string,
+  data: PlanRow["data"],
+  seen: string
+): Promise<Plan | "changed" | null> {
+  const args = { p_id: id, p_name: name, p_data: data };
+  const reply = await supabase.rpc("save_plan_if_unchanged", { ...args, p_seen: seen });
+  if (reply.error?.code === NO_SUCH_FUNCTION) return callPlanRpc(supabase, "update_plan_data", args);
+  if (!reply.error && !(reply.data as PlanRow[] | null)?.length) return "changed";
+  return planFromReply(supabase, "save_plan_if_unchanged", reply);
+}

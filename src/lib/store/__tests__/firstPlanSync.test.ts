@@ -1,10 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
-import type { SupabaseClient } from "@supabase/supabase-js";
 import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
 import { usePlanStore, type Plan } from "@/lib/store/plan";
-import { createPlanSync } from "@/lib/supabase/planSync";
 import { DEFAULT_SEMESTER } from "@/lib/calc/semester";
+import { q, syncClient } from "./syncClient";
 
 // Every browser's first plan used to carry the same id, `p_default`, and
 // plans.id is unique across ALL accounts -- so only one student's first plan
@@ -15,7 +14,6 @@ const A = "00000000-0000-0000-0000-00000000000a";
 const B = "00000000-0000-0000-0000-00000000000b";
 const row = (user: string, id: string, name: string) =>
   `insert into plans(id,user_id,name,data) values('${id}','${user}','${name}','{}')`;
-const q = (v: unknown) => `'${(typeof v === "string" ? v : JSON.stringify(v)).replaceAll("'", "''")}'`;
 
 const initial = usePlanStore.getInitialState();
 const store = () => usePlanStore.getState();
@@ -44,53 +42,7 @@ beforeEach(async () => {
   await db.exec(`reset role; delete from auth.users; insert into auth.users(id,email) values('${A}','a@illinois.edu'),('${B}','b@illinois.edu')`);
 });
 
-/** The few supabase-js calls the sync code makes, run as `user` on the local database. */
-function client(user: string) {
-  const calls: string[] = [];
-  const opts = { offline: false, refuse: "", loseReply: false };
-  // one shared connection: a statement must finish before the next sets its user
-  let turn: Promise<unknown> = Promise.resolve();
-  const run = (kind: string, sql: string, id = "") => {
-    calls.push(kind);
-    const job = turn.then(async () => {
-      if (opts.offline || (opts.refuse && id === opts.refuse)) return { data: null, error: { code: "", message: "Failed to fetch" } };
-      try {
-        const { rows } = await asUser(db, user, sql);
-        if (kind === "insert" && opts.loseReply) {
-          opts.loseReply = false;
-          return { data: null, error: { code: "", message: "Failed to fetch" } };
-        }
-        return { data: rows, error: null };
-      } catch (e) {
-        return { data: null, error: { code: (e as { code: string }).code, message: String(e) } };
-      }
-    });
-    turn = job;
-    return job;
-  };
-  const supabase = {
-    from: (table: string) => ({
-      select: () => ({
-        eq: (col: string, v: string) => run("select", `select * from ${table} where ${col}=${q(v)}`),
-        in: (col: string, v: string[]) => run("emails", `select * from ${table} where ${col} in (${v.map(q).join(",") || "null"})`),
-        contains: (col: string, v: string[]) => run("select", `select * from ${table} where ${col} @> '{${v.join(",")}}'`),
-      }),
-      insert: (r: { id: string; user_id: string; name: string; data: unknown; updated_at: string }) => ({
-        select: () =>
-          run(
-            "insert",
-            `insert into plans(id,user_id,name,data,updated_at) values(${q(r.id)},${q(r.user_id)},${q(r.name)},${q(r.data)},${q(r.updated_at)}) returning *`,
-            r.id
-          ),
-      }),
-      delete: () => ({ in: (_: string, ids: string[]) => run("delete", `delete from plans where id in (${ids.map(q).join(",")})`) }),
-    }),
-    rpc: (fn: string, a: { p_id: string; p_name: string; p_data: unknown }) =>
-      run(fn, `select * from ${fn}(${q(a.p_id)},${q(a.p_name)},${q(a.p_data)}::jsonb)`, a.p_id),
-  } as unknown as SupabaseClient;
-  const sync = createPlanSync(supabase);
-  return { opts, sync, calls, saves: () => calls.filter((c) => c === "insert" || c === "update_plan_data").length };
-}
+const client = (user: string) => syncClient(db, user);
 
 type Row = { id: string; user_id: string; name: string; data: Plan };
 async function saved(user?: string): Promise<Row[]> {

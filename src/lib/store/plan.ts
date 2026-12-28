@@ -21,6 +21,7 @@ import {
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import { LEGACY_SLOTS, type Slot, type SlotKind } from "@/data/slots";
 import { sanitizePlacements } from "@/lib/planIO";
+import { mergeServerCopy, planContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
 import { migrateAct, placementsWithActivityIds } from "@/lib/calc/activities";
 
 const isKnownHome = isKnownCity;
@@ -120,6 +121,8 @@ type AccountCopy = Pick<
   | "activeId"
   | "compareIds"
   | "pendingSyncIds"
+  | "knownCopies"
+  | "mergeNotices"
   | "defaultHome"
   | "defaultSemester"
   | "defaultSlots"
@@ -139,6 +142,12 @@ interface PlanStoreState {
   // the `updated` value the server is known to hold, per plan. A plan needs
   // saving when its own `updated` differs. Not persisted: rebuilt on every load.
   savedUpdated: Record<string, number>;
+  // the account's copy of each saved plan as this browser last knew it: what
+  // tells our changes from someone else's when both edited (planMerge.ts).
+  // Persisted with the plans, so it still works after a reload or offline.
+  knownCopies: Record<string, KnownCopy>;
+  // what the student should be told about edits that clashed; kept until dismissed
+  mergeNotices: MergeNotice[];
   // the account the plans above belong to. Unlike userId it survives sign-out,
   // so a different student signing in on the same computer can be told apart.
   lastUserId: string | null;
@@ -224,13 +233,17 @@ interface PlanStoreState {
   // new id (or the same one if the plan is already saved, since that id is the
   // server's)
   renamePlanId: (id: string) => string;
-  // records what the server now holds, plus any sharing/edit metadata
-  markSaved: (id: string, updated: number, patch: Partial<Plan>) => void;
+  // about to send this copy: if the answer gets lost, we can still tell that a
+  // change on the server is our own
+  markSending: (id: string, sent: PlanContent) => void;
+  // records the copy the server now holds, plus any sharing/edit metadata
+  markSaved: (id: string, copy: Plan, patch: Partial<Plan>) => void;
+  dismissMergeNotices: () => void;
   setPendingSync: (ids: string[]) => void;
   // account deleted: drop its plans here, keep other accounts' copies
   forgetAccount: () => void;
-  // last-write-wins merge of a few server rows into local plans (joining a
-  // friend's plan); returns ids of local plans that still need saving
+  // merges a few server rows into local plans (joining a friend's plan, or
+  // someone else saved first); returns ids of local plans that still need saving
   mergeRemote: (remotePlans: Plan[]) => string[];
   // shallow-merge arbitrary fields into any plan by id (sharing/sync metadata)
   // -- does NOT bump `updated`, so patching sync metadata never re-triggers a sync
@@ -333,18 +346,17 @@ function withRenamedPlan(s: PlanRefs, id: string, newId: string): PlanRefs {
   };
 }
 
-const sharingFields = (p: Plan): Partial<Plan> => ({
-  ownerId: p.ownerId,
-  shareViewToken: p.shareViewToken,
-  shareCollabToken: p.shareCollabToken,
-  collaboratorIds: p.collaboratorIds,
-});
-
-/** Merges server copies into local plans, newest edit wins -- but only between
- * two copies of the SAME plan. A never-saved local plan that merely has the
- * same id as an incoming one is moved to a new id, so both survive. */
-function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], userId: string | null): S {
+/** Merges server copies into local plans, keeping both sides' edits -- but only
+ * between two copies of the SAME plan. A never-saved local plan that merely has
+ * the same id as an incoming one is moved to a new id, so both survive. */
+function withRemotePlans<S extends PlanRefs & Pick<PlanStoreState, "knownCopies" | "mergeNotices">>(
+  state: S,
+  remotePlans: Plan[],
+  userId: string | null
+): S {
   let refs: PlanRefs = state;
+  const knownCopies = { ...state.knownCopies };
+  const mergeNotices = [...state.mergeNotices];
   for (const rp of remotePlans) {
     const local = refs.plans[rp.id];
     let next = rp;
@@ -356,11 +368,16 @@ function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], user
         // one the last edit has to match too.
         (rp.ownerId === userId && (rp.id !== DEFAULT_ID || rp.updated === local.updated));
       if (!samePlan) refs = withRenamedPlan(refs, rp.id, uid());
-      else if (local.updated >= rp.updated) next = { ...local, ...sharingFields(rp) };
+      else {
+        const merged = mergeServerCopy(local, rp, knownCopies[rp.id], state.pendingSyncIds.includes(rp.id));
+        next = merged.plan;
+        mergeNotices.push(...merged.notices.filter((n) => !mergeNotices.some((m) => sameJson(m, n))));
+      }
     }
+    knownCopies[rp.id] = { base: planContent(rp) };
     refs = { ...refs, plans: { ...refs.plans, [rp.id]: next } };
   }
-  return { ...state, ...refs };
+  return { ...state, ...refs, knownCopies, mergeNotices };
 }
 
 const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
@@ -382,6 +399,8 @@ const emptyAccount = (): AccountCopy => ({
   activeId: DEFAULT_ID,
   compareIds: [],
   pendingSyncIds: [],
+  knownCopies: {},
+  mergeNotices: [],
   defaultHome: NO_HOME,
   defaultSemester: undefined,
   defaultSlots: [],
@@ -394,6 +413,8 @@ const accountCopy = (s: PlanStoreState): AccountCopy => ({
   activeId: s.activeId,
   compareIds: s.compareIds,
   pendingSyncIds: s.pendingSyncIds,
+  knownCopies: s.knownCopies,
+  mergeNotices: s.mergeNotices,
   defaultHome: s.defaultHome,
   defaultSemester: s.defaultSemester,
   defaultSlots: s.defaultSlots,
@@ -419,7 +440,8 @@ function withAccount(s: PlanStoreState, userId: string): PlanStoreState {
   leaving.plans = Object.fromEntries(Object.entries(s.plans).filter(([id]) => !guest[id]));
   leaving.compareIds = s.compareIds.filter((id) => !guest[id]);
   const { [userId]: returning, ...others } = s.otherAccounts;
-  const mine = returning ?? emptyAccount();
+  // a copy set aside by an older version has fewer fields
+  const mine = { ...emptyAccount(), ...returning };
   return {
     ...s,
     ...mine,
@@ -524,6 +546,8 @@ export const usePlanStore = create<PlanStoreState>()(
       userId: null,
       pendingSyncIds: [],
       savedUpdated: {},
+      knownCopies: {},
+      mergeNotices: [],
       lastUserId: null,
       otherAccounts: {},
       guestPlanIds: [],
@@ -880,6 +904,7 @@ export const usePlanStore = create<PlanStoreState>()(
 
           return {
             ...s,
+            knownCopies: Object.fromEntries(Object.entries(s.knownCopies).filter(([id]) => s.plans[id])),
             savedUpdated: Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])),
             userId,
             lastUserId: userId,
@@ -903,15 +928,21 @@ export const usePlanStore = create<PlanStoreState>()(
         return newId;
       },
 
-      markSaved: (id, updated, patch) =>
+      markSending: (id, sent) =>
+        set((state) => ({ knownCopies: { ...state.knownCopies, [id]: { ...state.knownCopies[id], sent } } })),
+
+      markSaved: (id, copy, patch) =>
         set((state) => {
           const p = state.plans[id];
           if (!p) return state;
           return {
             plans: { ...state.plans, [id]: { ...p, ...patch } },
-            savedUpdated: { ...state.savedUpdated, [id]: updated },
+            savedUpdated: { ...state.savedUpdated, [id]: copy.updated },
+            knownCopies: { ...state.knownCopies, [id]: { base: planContent(copy) } },
           };
         }),
+
+      dismissMergeNotices: () => set({ mergeNotices: [] }),
 
       setPendingSync: (ids) => set((state) => (sameJson(state.pendingSyncIds, ids) ? state : { pendingSyncIds: ids })),
 
@@ -1012,6 +1043,8 @@ export const usePlanStore = create<PlanStoreState>()(
         activeId: state.activeId,
         compareIds: state.compareIds,
         pendingSyncIds: state.pendingSyncIds,
+        knownCopies: state.knownCopies,
+        mergeNotices: state.mergeNotices,
         lastUserId: state.lastUserId,
         otherAccounts: state.otherAccounts,
         guestPlanIds: state.guestPlanIds,

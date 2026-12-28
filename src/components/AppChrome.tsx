@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import Header from "@/components/Header";
 import InstallPrompt from "@/components/InstallPrompt";
+import MergeNotices from "@/components/MergeNotices";
 import MobileTabBar from "@/components/MobileTabBar";
 import BrandIcon from "@/components/BrandIcon";
 import { useAuthStore } from "@/lib/store/auth";
@@ -36,6 +37,7 @@ export default function AppChrome() {
       <Header />
       <MobileTabBar />
       <InstallPrompt />
+      <MergeNotices />
     </>
   );
 }

@@ -1,0 +1,400 @@
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import type { PGlite } from "@electric-sql/pglite";
+import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
+import { usePlanStore, type Plan } from "@/lib/store/plan";
+import { DEFAULT_SEMESTER } from "@/lib/calc/semester";
+import { mergePlanContent, planContent, type PlanContent } from "@/lib/planMerge";
+import { q, syncClient } from "./syncClient";
+
+// Two people (or one person on two devices) with the same plan open. Saving
+// used to replace the whole plan, so whoever saved last erased the other's
+// trips. These run the app's real sync code against the real migrations.
+
+const A = "00000000-0000-0000-0000-00000000000a";
+const B = "00000000-0000-0000-0000-00000000000b";
+const C = "00000000-0000-0000-0000-00000000000c";
+const ID = "p_shared";
+
+const initial = usePlanStore.getInitialState();
+const store = () => usePlanStore.getState();
+const plan = () => store().plans[ID];
+const copy = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+
+let db: PGlite;
+beforeAll(async () => {
+  db = await socialDatabase();
+}, 30000);
+afterAll(async () => void (await db?.close()));
+
+/** One browser: its own store, swapped in while it's being used. */
+function browser(user: string) {
+  let state = initial;
+  const c = syncClient(db, user);
+  const at = async (fn: () => unknown) => {
+    const outer = store();
+    usePlanStore.setState(state, true);
+    try {
+      await fn();
+    } finally {
+      state = store();
+      usePlanStore.setState(outer, true);
+    }
+  };
+  return {
+    ...c,
+    at,
+    /** Opens or reloads the app: only what's kept in the browser survives. */
+    open: () =>
+      at(async () => {
+        usePlanStore.setState({ ...initial, ...copy(store()), userId: null, savedUpdated: {} }, true);
+        await c.sync.load(user);
+        store().switchPlan(ID);
+      }),
+    save: () => at(() => c.sync.save()),
+    editAndSave: (fn: () => unknown) => at(async () => (fn(), await c.sync.save())),
+    plan: () => state.plans[ID],
+    state: () => state,
+  };
+}
+type Browser = ReturnType<typeof browser>;
+
+const trips = (p: Plan, slot: string) => p.placements[slot]?.stops.map((s) => s.tripId) ?? [];
+async function saved(): Promise<Plan> {
+  await db.exec("reset role");
+  const { rows } = await db.query<{ name: string; data: Plan }>(`select name,data from plans where id='${ID}'`);
+  return { ...rows[0].data, name: rows[0].name };
+}
+
+let a: Browser, b: Browser;
+beforeEach(async () => {
+  usePlanStore.setState(initial, true);
+  await db.exec(
+    `reset role; delete from auth.users; insert into auth.users(id,email) values('${A}','a@illinois.edu'),('${B}','b@illinois.edu'),('${C}','c@illinois.edu')`
+  );
+  a = browser(A);
+  await a.at(async () => {
+    await a.sync.load(A);
+    store().setOnboardingDefaults("Prague", DEFAULT_SEMESTER, true, "USD");
+    usePlanStore.setState({ plans: { [ID]: { ...store().plans[store().activeId], id: ID } }, activeId: ID });
+    store().addStop("w1", "vienna");
+    await a.sync.save();
+  });
+  await db.exec(`reset role; update plans set collaborator_ids='{${B}}' where id='${ID}'`);
+  b = browser(B);
+  await b.open();
+});
+
+const MIGRATION = "supabase/migrations/20261228050000_save_plan_if_unchanged.sql";
+const add = (slot: string, trip: string) => () => store().addStop(slot, trip);
+const slot = (p: Plan, id: string) => p.slots!.find((s) => s.id === id);
+const notices = (x: Browser) => x.state().mergeNotices.map((n) => n.text);
+/** Both end up with the same plan, everything is saved, and nothing loops. */
+async function settles() {
+  for (const x of [a, b, a, b]) await x.open();
+  const before = [a.saves(), b.saves()];
+  for (const x of [a, b]) {
+    await x.save();
+    await x.open();
+    expect(x.state().pendingSyncIds).toEqual([]);
+  }
+  expect([a.saves(), b.saves()]).toEqual(before);
+  expect(planContent(a.plan())).toEqual(planContent(b.plan()));
+}
+
+// Everything must hold before the new database function exists too: the app may
+// go live before the SQL is run.
+describe.each([["after the SQL has been run", true], ["before the SQL has been run", false]])("%s", (_, ran) => {
+  beforeAll(async () => {
+    await db.exec("reset role; drop function if exists save_plan_if_unchanged(text,text,jsonb,timestamptz)");
+    if (ran) await db.exec(readFileSync(MIGRATION, "utf8"));
+  });
+
+  describe("different weekends", () => {
+    it("both trips survive", async () => {
+      await a.editAndSave(add("w3", "budapest"));
+      await b.editAndSave(add("w5", "rome"));
+      const s = await saved();
+      expect([trips(s, "w1"), trips(s, "w3"), trips(s, "w5")]).toEqual([["vienna"], ["budapest"], ["rome"]]);
+      expect(trips(b.plan(), "w3")).toEqual(["budapest"]); // and shows up without a reload
+      expect(notices(b)).toEqual([]);
+      await settles();
+    });
+
+    it("one person on two devices: same", async () => {
+      const phone = browser(A);
+      await phone.open();
+      await a.editAndSave(add("w3", "budapest"));
+      await phone.editAndSave(add("w5", "rome"));
+      const s = await saved();
+      expect([trips(s, "w3"), trips(s, "w5")]).toEqual([["budapest"], ["rome"]]);
+    });
+
+    it("edits made offline join the ones made meanwhile, even after closing the app", async () => {
+      b.opts.offline = true;
+      await b.editAndSave(add("w5", "rome"));
+      await b.open(); // closed and reopened, still offline
+      await b.at(() => store().setBudget(700));
+      await a.editAndSave(add("w3", "budapest"));
+      b.opts.offline = false;
+      await b.open();
+      const s = await saved();
+      expect([trips(s, "w3"), trips(s, "w5"), s.budget]).toEqual([["budapest"], ["rome"], 700]);
+      await settles();
+    });
+
+    it("a slow clock doesn't make an edit lose", async () => {
+      await a.editAndSave(add("w3", "budapest"));
+      await b.at(() => {
+        store().addStop("w5", "rome");
+        usePlanStore.setState({ plans: { ...store().plans, [ID]: { ...plan(), updated: 5 } } });
+      });
+      await b.open();
+      const s = await saved();
+      expect([trips(s, "w3"), trips(s, "w5")]).toEqual([["budapest"], ["rome"]]);
+      expect(s.updated).toBeGreaterThan(5);
+    });
+
+    it("removing a trip removes it for good", async () => {
+      await b.editAndSave(add("w5", "rome"));
+      await a.editAndSave(() => store().removeStop("w1", 0));
+      await b.editAndSave(() => store().setBudget(500));
+      const s = await saved();
+      expect([trips(s, "w1"), trips(s, "w5"), s.budget]).toEqual([[], ["rome"], 500]);
+      await settles();
+      expect(trips(await saved(), "w1")).toEqual([]);
+    });
+
+    it("every other part of the plan is kept too", async () => {
+      await a.editAndSave(() => {
+        store().setBudget(900);
+        store().updateSlotNote("w2", "Exam");
+        store().deleteSlot("w4");
+        store().setUseLivePrices(true);
+        store().setActual("w1", "tr", 120);
+      });
+      await b.editAndSave(() => {
+        store().renamePlan(ID, "Spring!");
+        store().setBag("checked");
+        store().setHome("Rome");
+        store().setDefaultTravelers(3);
+        store().updateSlotNote("w3", "Mom visits");
+        store().deleteSlot("w6");
+        store().addSlot("Long weekend", [3, 1], [3, 4], "special");
+        store().setTravelersFor("w1", 2);
+        store().toggleAct("w1", 0, "vienna.test");
+      });
+      const s = await saved();
+      expect(s).toMatchObject({ budget: 900, name: "Spring!", bag: "checked", home: "Rome", useLivePrices: true, defaultTravelers: 3 });
+      expect([slot(s, "w2")!.note, slot(s, "w3")!.note, slot(s, "w4"), slot(s, "w6")]).toEqual(["Exam", "Mom visits", undefined, undefined]);
+      expect(s.slots!.some((x) => x.label === "Long weekend")).toBe(true);
+      expect(s.deletedAutoSlots).toHaveLength(2);
+      expect(s.placements.w1).toMatchObject({ actual: { tr: 120 }, travelers: 2, stops: [{ act: ["vienna.test"] }] });
+      expect(notices(b)).toEqual([]);
+      await settles();
+    });
+  });
+
+  describe("the same weekend", () => {
+    it("two different trips are both kept, and you're told", async () => {
+      await a.editAndSave(add("w3", "budapest"));
+      await b.editAndSave(add("w3", "rome"));
+      expect(trips(await saved(), "w3")).toEqual(["budapest", "rome"]);
+      expect(notices(b)).toEqual([expect.stringMatching(/^You added Rome to Weekend 3 .*Budapest.*Both were kept\.$/)]);
+      await settles();
+      expect(notices(b)).toHaveLength(1); // still there after reloading
+      await b.at(() => store().dismissMergeNotices());
+      expect(notices(b)).toEqual([]);
+    });
+
+    it("one swaps the trip, the other changes something about it: told, not lost silently", async () => {
+      await a.editAndSave(() => (store().removeStop("w1", 0), store().addStop("w1", "budapest")));
+      await b.editAndSave(() => store().updateStop("w1", 0, { nights: 7 }));
+      expect(trips(await saved(), "w1")).toEqual(["budapest"]);
+      expect(notices(b)).toEqual([expect.stringContaining("Vienna was removed from Weekend 1")]);
+      await settles();
+    });
+
+    it("the same number changed twice: the saved one stays and you see yours", async () => {
+      await a.editAndSave(() => (store().setBudget(800), store().updateStop("w1", 0, { nights: 1 })));
+      await b.editAndSave(() => (store().setBudget(900), store().updateStop("w1", 0, { nights: 7 })));
+      const s = await saved();
+      expect([s.budget, s.placements.w1.stops[0].nights]).toEqual([800, 1]);
+      expect(b.state().mergeNotices).toEqual([
+        expect.objectContaining({ text: expect.stringContaining("Yours was 7.") }),
+        expect.objectContaining({ text: expect.stringContaining("budget"), usd: 900 }),
+      ]);
+      await settles();
+    });
+
+    it.each([["deleted first", true], ["trip first", false]])("a weekend one deletes and the other uses stays (%s)", async (_, deleteFirst) => {
+      const remove = () => store().deleteSlot("w3");
+      await a.editAndSave(deleteFirst ? remove : add("w3", "rome"));
+      await b.editAndSave(deleteFirst ? add("w3", "rome") : remove);
+      const s = await saved();
+      expect(trips(s, "w3")).toEqual(["rome"]);
+      expect(slot(s, "w3")).toBeTruthy();
+      expect(s.deletedAutoSlots ?? []).toEqual([]);
+      expect(notices(b)).toHaveLength(1);
+      await settles();
+    });
+
+    it("both making the same change is no clash", async () => {
+      for (const x of [a, b]) await x.editAndSave(() => (store().setBudget(800), store().removeStop("w1", 0)));
+      expect(await saved()).toMatchObject({ budget: 800, placements: {} });
+      expect(notices(b)).toEqual([]);
+    });
+  });
+
+  it("a trip stays on its dates when the other person changes the semester", async () => {
+    const [w2, w5] = ["w2", "w5"].map((id) => slot(a.plan(), id)!.date);
+    await a.editAndSave(() => store().regenerateSlotsFor(ID, { ...DEFAULT_SEMESTER, start: "2027-02-14" }));
+    await b.editAndSave(() => (store().addStop("w2", "rome"), store().addStop("w5", "budapest")));
+    const s = await saved();
+    const dateOf = (trip: string) => s.slots!.filter((x) => trips(s, x.id).includes(trip)).map((x) => x.date);
+    expect([dateOf("rome"), dateOf("budapest")]).toEqual([[w2], [w5]]);
+    expect(new Set(s.slots!.map((x) => x.id)).size).toBe(s.slots!.length);
+    // the one weekend outside the new dates is there only because of its trip
+    expect(s.slots!.filter((x) => x.id.startsWith("custom_"))).toHaveLength(1);
+    await settles();
+  });
+
+  describe("interrupted saves", () => {
+    it("edits made while a save is on its way aren't lost", async () => {
+      await a.editAndSave(add("w3", "budapest"));
+      b.opts.beforeSave = add("w6", "paris");
+      await b.editAndSave(add("w5", "rome"));
+      expect(trips(b.plan(), "w6")).toEqual(["paris"]);
+      await b.save();
+      const s = await saved();
+      expect(["w3", "w5", "w6"].map((x) => trips(s, x))).toEqual([["budapest"], ["rome"], ["paris"]]);
+      expect(notices(b)).toEqual([]);
+    });
+
+    it("a save whose answer got lost isn't mistaken for someone else's change", async () => {
+      b.opts.loseReply = true;
+      await b.editAndSave(() => (store().setBudget(1), store().addStop("w5", "rome")));
+      expect(b.state().pendingSyncIds).toEqual([ID]);
+      await b.at(() => (store().setBudget(2), store().removeStop("w5", 0)));
+      await b.open(); // reloaded before it was sorted out
+      const s = await saved();
+      expect([s.budget, trips(s, "w5")]).toEqual([2, []]);
+      expect(notices(b)).toEqual([]);
+      await settles();
+    });
+  });
+
+  describe("a browser that last ran the older version", () => {
+    const forget = () => usePlanStore.setState({ knownCopies: {}, mergeNotices: [] });
+
+    it("saves an edit it still had, removals included", async () => {
+      await b.at(() => (forget(), store().removeStop("w1", 0), store().addStop("w5", "rome")));
+      await b.open();
+      const s = await saved();
+      expect([trips(s, "w1"), trips(s, "w5")]).toEqual([[], ["rome"]]);
+    });
+
+    it("takes newer changes without complaint when it had none of its own", async () => {
+      await a.editAndSave(() => (store().removeStop("w1", 0), store().addStop("w3", "budapest")));
+      await b.at(forget);
+      await b.open();
+      expect([trips(b.plan(), "w1"), trips(b.plan(), "w3")]).toEqual([[], ["budapest"]]);
+      expect([notices(b), b.saves()]).toEqual([[], 0]);
+    });
+
+    it("keeps both sides' trips when it can't tell who changed what", async () => {
+      await a.editAndSave(add("w3", "budapest"));
+      await b.at(() => (forget(), store().addStop("w5", "rome")));
+      await b.open();
+      const s = await saved();
+      expect([trips(s, "w3"), trips(s, "w5")]).toEqual([["budapest"], ["rome"]]);
+      await settles();
+    });
+  });
+
+  it("a friend still on the older version can save, and later edits build on it", async () => {
+    const old = { ...(await saved()), name: undefined, budget: 300, updated: Date.now() + 5 };
+    await asUser(db, A, `select update_plan_data('${ID}','Renamed',${q(old)}::jsonb)`);
+    await b.editAndSave(add("w5", "rome"));
+    const s = await saved();
+    expect([s.name, s.budget, trips(s, "w5")]).toEqual(["Renamed", 300, ["rome"]]);
+  });
+});
+
+it("another student on the same computer never sees the notices or the remembered copies", async () => {
+  await a.editAndSave(add("w3", "budapest"));
+  await b.editAndSave(add("w3", "rome"));
+  await b.at(async () => {
+    store().setUserId(null);
+    await syncClient(db, C).sync.load(C);
+    expect([store().mergeNotices, store().knownCopies]).toEqual([[], {}]);
+    store().setUserId(null);
+    await b.sync.load(B);
+  });
+  expect(notices(b)).toHaveLength(1);
+  expect(trips(b.plan(), "w3")).toEqual(["budapest", "rome"]);
+});
+
+describe("the database function", () => {
+  beforeAll(async () => {
+    const sql = readFileSync(MIGRATION, "utf8");
+    await db.exec(`reset role; ${sql}\n${sql}`); // safe to run twice
+  });
+  const seen = async () => {
+    await db.exec("reset role");
+    return (await db.query<{ t: string }>(`select updated_at::text t from plans where id='${ID}'`)).rows[0].t;
+  };
+  const save = (t: string, name = "X") => `select * from save_plan_if_unchanged('${ID}','${name}','{}'::jsonb,'${t}')`;
+
+  it("a save that lands in between makes ours read and merge again", async () => {
+    b.opts.beforeSave = () => a.editAndSave(add("w3", "budapest"));
+    await b.editAndSave(add("w5", "rome"));
+    const s = await saved();
+    expect([trips(s, "w3"), trips(s, "w5")]).toEqual([["budapest"], ["rome"]]);
+    expect(b.saves()).toBe(2);
+    expect(b.state().pendingSyncIds).toEqual([]);
+  });
+
+  it("gives up for now, keeping the edit, if that never stops", async () => {
+    let n = 0;
+    const again = async () => {
+      await db.exec(`reset role; update plans set updated_at = updated_at + interval '1 second' where id='${ID}'`);
+      if (n++ < 20) b.opts.beforeSave = again;
+    };
+    b.opts.beforeSave = again;
+    await b.editAndSave(add("w5", "rome"));
+    expect(b.saves()).toBe(5);
+    expect([trips(b.plan(), "w5"), b.state().pendingSyncIds]).toEqual([["rome"], [ID]]);
+  });
+
+  it("saves once per copy read, for the owner and a collaborator", async () => {
+    const t = await seen();
+    expect((await asUser(db, A, save(t, "First"))).rows).toHaveLength(1);
+    expect((await asUser(db, B, save(t, "Second"))).rows).toEqual([]);
+    expect((await asUser(db, B, save(await seen(), "Third"))).rows).toMatchObject([{ name: "Third", last_edited_by: B, user_id: A }]);
+  });
+
+  it("refuses strangers and signed-out callers", async () => {
+    const t = await seen();
+    await expect(asUser(db, C, save(t))).rejects.toThrow(/Only the plan owner or a collaborator/);
+    await expect(asUser(db, "", save(t))).rejects.toThrow(/Sign in first/);
+    await db.exec("reset role; set role anon");
+    await expect(db.query(save(t))).rejects.toThrow(/permission denied/);
+    await expect(asUser(db, A, `update plans set name='x'`)).rejects.toThrow(/permission denied/);
+  });
+});
+
+it("every saved field of a plan takes part in the merge", () => {
+  const base = planContent({ ...a.plan(), budget: 1, useLivePrices: false, defaultTravelers: 1, deletedAutoSlots: [] });
+  const changed: PlanContent = {
+    name: "New", home: "Rome", bag: "checked", budget: 2, placements: {}, useLivePrices: true, defaultTravelers: 4,
+    semester: { ...DEFAULT_SEMESTER, end: "2027-05-25" }, slots: base.slots!.slice(1), deletedAutoSlots: [{ s: [1, 1], e: [1, 2] }],
+  };
+  expect(Object.keys(changed).sort()).toEqual(Object.keys(base).sort());
+  for (const key of Object.keys(changed) as (keyof PlanContent)[]) {
+    // the other side changes something else, so neither copy can be taken whole
+    const other = key === "budget" ? { ...base, name: "Theirs" } : { ...base, budget: 5 };
+    const mine = { ...base, ...(key === "slots" && { placements: {} }), [key]: changed[key] };
+    expect(mergePlanContent(mine, other, { base }, () => {})[key], key).toEqual(changed[key]);
+  }
+});
