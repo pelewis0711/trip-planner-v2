@@ -192,12 +192,3 @@ export function describeTerm(semester: SemesterConfig | undefined): { season: Se
   const season: Season = days < 45 ? "Winter" : m <= 5 ? "Spring" : m <= 7 ? "Summer" : "Fall";
   return { season, year: y };
 }
-
-/** Union of slots across several plans (by id, first-seen wins), sorted by
- * month/day — used by Compare when the plans being compared have different
- * semesters and therefore different slot sets. */
-export function unionSlots(plans: Plan[]): Slot[] {
-  const seen = new Map<string, Slot>();
-  plans.forEach((p) => getSlotsForPlan(p).forEach((s) => { if (!seen.has(s.id)) seen.set(s.id, s); }));
-  return Array.from(seen.values()).sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1]);
-}

@@ -7,6 +7,7 @@
 // whose change wasn't kept is told what it was. Never drop one silently.
 import { TRIPS } from "@/data/trips";
 import type { Slot } from "@/data/slots";
+import { rangesOverlap, sameRange, slotRange } from "@/lib/calc/changeSemester";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
 import type { Plan } from "@/lib/store/plan";
 
@@ -201,25 +202,36 @@ function mergePlacement(c: Copies<Placement>, where: string, notify: Notify): Pl
 const isCustom = (id: string) => id.startsWith("custom_");
 const dates = (x: Pick<Slot, "s" | "e">) => [...x.s, ...x.e].join("_");
 
-/** Weekend ids are just a count ("w5"), so after the semester changes the same
- * id means other dates. Renames `plan`'s weekends to the ids the same DATES
- * have in `target`, so a trip is never moved to a different weekend. A weekend
- * `target` doesn't have gets an id of its own (collected in `extra`). */
-function onCalendarOf(plan: PlanContent, target: PlanContent, extra: Set<string>): PlanContent {
+/** With different semesters the same id can mean other dates (older versions of
+ * the app renumbered weekends). Gives `plan`'s weekends the ids the same DATES
+ * have in `target`, so a trip is never moved to a different weekend. `extra`
+ * collects the weekends `target` doesn't have, with their dates. */
+function onCalendarOf(plan: PlanContent, target: PlanContent, extra: Map<string, string>): PlanContent {
   if (sameContent(plan.semester, target.semester)) return plan;
-  const auto = (target.slots ?? []).filter((s) => !isCustom(s.id));
+  const rangeIn = (s: Slot, p: PlanContent) => {
+    const semester = p.semester ?? plan.semester ?? target.semester;
+    return semester ? slotRange(s, semester) : { start: dates(s), end: "" };
+  };
+  const auto = (target.slots ?? []).filter((s) => !isCustom(s.id)).map((s) => ({ id: s.id, on: rangeIn(s, target) }));
   const taken = new Set<string>();
   const slots: Slot[] = [];
   const placements: Placements = {};
   for (const slot of plan.slots ?? []) {
     let id = slot.id;
     if (!isCustom(id)) {
-      // breaks do have lasting ids, so a break whose dates moved is still that break
-      const match = auto.find((t) => t.id === id && id.startsWith("cb_")) ?? auto.find((t) => dates(t) === dates(slot));
-      const free = match && !taken.has(match.id);
-      id = free ? match.id : `custom_kept_${dates(slot)}`;
-      if (taken.has(id)) id += `_${slot.id}`;
-      if (!free) extra.add(id);
+      const on = rangeIn(slot, plan);
+      const match =
+        auto.find((t) => sameRange(t.on, on)) ??
+        // a weekend or break whose dates were edited is still the same one
+        auto.find((t) => t.id === id && rangesOverlap(t.on, on));
+      if (match && !taken.has(match.id)) id = match.id;
+      else {
+        // its own id if that's free: votes and comments are stored by it
+        const mine = `${on.start}_${on.end}`;
+        if (taken.has(id) || auto.some((t) => t.id === id) || (extra.get(id) ?? mine) !== mine) id = `custom_kept_${dates(slot)}`;
+        if (taken.has(id)) id += `_${slot.id}`;
+        extra.set(id, mine);
+      }
     }
     taken.add(id);
     slots.push({ ...slot, id });
@@ -257,7 +269,7 @@ export function mergePlanContent(
   const semester = pick(each(raw, (p) => p.semester), (s) =>
     notify(`${changedTwice("The semester")}${s ? ` Yours was ${s.start} to ${s.end}.` : ""}`)
   );
-  const extra = new Set<string>();
+  const extra = new Map<string, string>();
   const calendar = sameContent(semester, theirs.semester) ? theirs : mine;
   const c = each(raw, (p) => onCalendarOf(p, calendar, extra));
 
@@ -268,7 +280,14 @@ export function mergePlanContent(
   const placements: Placements = {};
   for (const id of mergedKeys(each(c, (p) => Object.keys(p.placements)))) {
     const p = mergePlacement(each(c, (x) => x.placements[id]), slotName(slotIn(id)), notify);
-    if (p) placements[id] = p;
+    if (!p) continue;
+    placements[id] = p;
+    // a break whose dates one side edited takes the other side's trip along
+    const other = calendar === theirs ? c.mine : c.theirs;
+    const [now, was] = [calendar, other].map((x) => x?.slots?.find((s) => s.id === id));
+    if (now && was && other !== calendar && dates(now) !== dates(was) && !sameContent(other?.placements[id], c.base?.placements[id])) {
+      notify(`${now.label} was changed from ${was.date} to ${now.date}, and the trip in it moved along. Check your bookings.`);
+    }
   }
 
   const slots: Slot[] = [];

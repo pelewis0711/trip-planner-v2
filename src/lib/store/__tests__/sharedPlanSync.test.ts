@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { PGlite } from "@electric-sql/pglite";
 import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
 import { migratePersistedPlans, usePlanStore, type Plan } from "@/lib/store/plan";
-import { DEFAULT_SEMESTER } from "@/lib/calc/semester";
+import { DEFAULT_SEMESTER, generateSlots } from "@/lib/calc/semester";
 import { mergePlanContent, planContent, type PlanContent } from "@/lib/planMerge";
 import { downloadPlanJson } from "@/lib/planIO";
 import { q, syncClient } from "./syncClient";
@@ -256,8 +256,29 @@ describe.each([["after the SQL has been run", true], ["before the SQL has been r
     expect([dateOf("rome"), dateOf("budapest")]).toEqual([[w2], [w5]]);
     expect(new Set(s.slots!.map((x) => x.id)).size).toBe(s.slots!.length);
     // the one weekend outside the new dates is there only because of its trip
-    expect(s.slots!.filter((x) => x.id.startsWith("custom_"))).toHaveLength(1);
+    expect(s.slots!.filter((x) => x.s[0] === 1 || (x.s[0] === 2 && x.s[1] < 14)).map((x) => x.date)).toEqual([w2]);
+    // and both keep the id that votes and comments are stored by
+    expect([trips(s, "w2"), trips(s, "w5")]).toEqual([["rome"], ["budapest"]]);
     await settles();
+  });
+
+  it("a trip added to a break the other person is moving goes along, and you're told", async () => {
+    const breaks = DEFAULT_SEMESTER.breaks.map((x) => (x.id === "brk" ? { ...x, start: "2027-03-20", end: "2027-03-29" } : x));
+    await a.editAndSave(() => store().regenerateSlotsFor(ID, { ...DEFAULT_SEMESTER, breaks }));
+    await b.editAndSave(add("cb_brk", "paris"));
+    expect(trips(await saved(), "cb_brk")).toEqual(["paris"]);
+    expect(notices(b)).toEqual([expect.stringContaining("from Mar 26–Apr 4 to Mar 20–29")]);
+    await settles();
+  });
+
+  it("a trip isn't moved when a friend on the older version renumbers the weekends", async () => {
+    const semester = { ...DEFAULT_SEMESTER, start: "2027-02-02" };
+    const old = { ...(await saved()), name: undefined, semester, slots: generateSlots(semester), placements: {}, updated: Date.now() + 5 };
+    const date = slot(b.plan(), "w5")!.date;
+    await asUser(db, A, `select update_plan_data('${ID}','P',${q(old)}::jsonb)`);
+    await b.editAndSave(add("w5", "rome"));
+    const s = await saved();
+    expect(s.slots!.filter((x) => trips(s, x.id).includes("rome")).map((x) => x.date)).toEqual([date]);
   });
 
   describe("interrupted saves", () => {

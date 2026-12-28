@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import type { Plan } from "@/lib/store/plan";
-import { usePlanStore, slotsToBeLost } from "@/lib/store/plan";
+import { usePlanStore } from "@/lib/store/plan";
+import { semesterWarning } from "@/lib/calc/changeSemester";
 import type { SemesterConfig } from "@/lib/calc/semester";
 import { smartDefaultSemester } from "@/lib/calc/onboarding";
 import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
@@ -20,16 +21,10 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
   const [pickerKey, setPickerKey] = useState(0);
 
   // "warn me first instead of silently deleting" -- named here, confirmed
-  // before regenerateSlotsFor actually touches anything. Custom (hand-added)
-  // slots are never affected, so they're never part of this check.
+  // before regenerateSlotsFor actually touches anything.
   function applyIfConfirmed(semester: SemesterConfig) {
-    const lost = slotsToBeLost(plan, semester);
-    if (lost.length) {
-      const names = lost.map((s) => `${s.label} (${s.date})`).join(", ");
-      if (!confirm(`Trips planned on these dates will be removed: ${names}. Save anyway?`)) {
-        return;
-      }
-    }
+    const warning = semesterWarning(plan, semester);
+    if (warning && !confirm(warning)) return;
     regenerateSlotsFor(plan.id, semester);
     onClose();
   }
@@ -56,7 +51,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
-          These dates decide which weekends this plan has. You&apos;ll be asked before any planned trip is removed.
+          These dates decide which weekends this plan has. Trips stay on their dates. You&apos;ll be asked before any trip is moved or removed.
         </p>
         <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm(sem)} />
         <SemesterDatesForm

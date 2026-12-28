@@ -3,7 +3,7 @@
 import type { Plan } from "@/lib/store/plan";
 import { usePlanStore } from "@/lib/store/plan";
 import { planGrandTotals, planSlotSummary } from "@/lib/planTotals";
-import { unionSlots } from "@/lib/calc/semester";
+import { weekendRows, type CompareRow } from "@/lib/calc/changeSemester";
 import { formatMoney } from "@/lib/calc/currency";
 
 function Row({
@@ -71,12 +71,11 @@ export default function CompareTable({
   // dates vs. the default AAU ones), so slot rows are the union across all
   // of them rather than one fixed list — for same-semester plans (the usual
   // case) this is exactly the same rows as before.
-  const compareSlots = unionSlots(chosen);
-  const slotRows = compareSlots.map((s) => {
-    const cells = chosen.map((p) => planSlotSummary(p, s.id));
-    if (cells.every((c) => !c)) return null;
-    return { slot: s, cells };
-  }).filter(Boolean) as { slot: (typeof compareSlots)[number]; cells: (string | null)[] }[];
+  const cellsOf = ({ ids }: CompareRow) =>
+    chosen.map((p, i) => ids[i].map((id) => planSlotSummary(p, id)).filter(Boolean).join(" + ") || null);
+  const slotRows = weekendRows(chosen)
+    .map((row) => ({ slot: row.slot, cells: cellsOf(row) }))
+    .filter(({ cells }) => cells.some(Boolean));
 
   return (
     <div className="mt-2 overflow-x-auto rounded-card border border-border bg-surface px-2 pb-2 sm:px-4">

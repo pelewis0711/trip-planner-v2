@@ -20,8 +20,9 @@ import {
 } from "@/lib/calc/semester";
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import { LEGACY_SLOTS, type Slot, type SlotKind } from "@/data/slots";
-import { sanitizePlacements } from "@/lib/planIO";
+import { sanitizeCalendar, sanitizePlacements } from "@/lib/planIO";
 import { mergeServerCopy, planContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
+import { changeSemester, isCustomSlot } from "@/lib/calc/changeSemester";
 import { migrateAct, placementsWithActivityIds } from "@/lib/calc/activities";
 
 const isKnownHome = isKnownCity;
@@ -250,10 +251,9 @@ interface PlanStoreState {
   patchPlan: (id: string, patch: Partial<Plan>) => void;
   // like patchPlan, but for real content edits from a specific plan card
   // (not necessarily the active plan). Recomputes the auto-generated slots
-  // (weekend/break/post) from the new semester, leaves any user-added
-  // custom_* slots untouched, and drops placements for any slot that no
-  // longer exists -- callers should check slotsToBeLost() first and confirm
-  // with the user before calling this if it's non-empty (see SemesterPanel).
+  // (weekend/break/post) from the new semester, keeping every trip on its dates
+  // (changeSemester.ts). Drops trips whose dates are gone, so callers must show
+  // semesterWarning() first and get a yes (see SemesterPanel).
   regenerateSlotsFor: (id: string, semester: SemesterConfig) => void;
   // add/refresh a friend's plan pulled in via a share link — always readOnly
   addSharedPlan: (plan: Plan) => void;
@@ -455,61 +455,21 @@ function newSlotId() {
   return "custom_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-const isCustomSlot = (id: string) => id.startsWith("custom_");
-
-// Recomputes the auto-generated (weekend/break/post) slots from `semester`,
-// keeps any user-added custom_* slots as-is, and drops placements for any
-// slot id that no longer exists in the result. Pure -- used by both
-// slotsToBeLost() (preview, no mutation) and the real regenerateSlotsFor /
-// setOnboardingDefaults store actions.
-//
-// Respects previously-deleted auto slots (see Plan.deletedAutoSlots) as
-// long as this is the SAME semester window as before -- generateSlots()
-// alone has no memory of a deletion, so without this, re-running it (e.g.
-// re-saving the Semester panel with an unrelated break tweak) would
-// silently bring a deleted weekend back.
-function recomputeSlots(
-  plan: Plan,
-  semester: SemesterConfig
-): { slots: Slot[]; placements: Placements; deletedAutoSlots: { s: [number, number]; e: [number, number] }[] } {
-  const sameWindow = plan.semester?.start === semester.start && plan.semester?.end === semester.end;
-  const deletedAutoSlots = sameWindow ? (plan.deletedAutoSlots ?? []) : [];
-  const isDeleted = (s: Slot) =>
-    deletedAutoSlots.some((d) => d.s[0] === s.s[0] && d.s[1] === s.s[1] && d.e[0] === s.e[0] && d.e[1] === s.e[1]);
-
-  const auto = generateSlots(semester).filter((s) => !isDeleted(s));
-  const custom = (plan.slots ?? []).filter((s) => isCustomSlot(s.id));
-  const slots = [...auto, ...custom].sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1]);
-  const keep = new Set(slots.map((s) => s.id));
-  const placements: Placements = {};
-  Object.entries(plan.placements).forEach(([id, p]) => {
-    if (keep.has(id)) placements[id] = p;
-  });
-  return { slots, placements, deletedAutoSlots };
-}
-
-// Which of this plan's currently-placed slots (with real trips in them)
-// would disappear if `semester` were applied -- for the calling UI to warn
-// about *before* actually regenerating, per "warn me first instead of
-// silently deleting."
-export function slotsToBeLost(plan: Plan, semester: SemesterConfig): Slot[] {
-  const { slots: nextSlots } = recomputeSlots(plan, semester);
-  const keep = new Set(nextSlots.map((s) => s.id));
-  return (plan.slots ?? []).filter(
-    (s) => !keep.has(s.id) && (plan.placements[s.id]?.stops.length ?? 0) > 0
-  );
-}
+// Which of this plan's weekends with trips in them would disappear if
+// `semester` were applied. semesterWarning() is the text to show for it.
+export const slotsToBeLost = (plan: Plan, semester: SemesterConfig): Slot[] => changeSemester(plan, semester).lost;
 
 // One-time migration helper: turns a pre-existing plan (no `slots` field --
 // either the ancient pre-Stage-6 shape or any real Stage-6+ plan that relied
 // on the old implicit "no semester -> hardcoded AAU SLOTS" fallback) into an
 // explicit, generated slot list, remapping its placements so nothing placed
 // gets silently orphaned. A plan that already has `slots`, or one with no
-// real home chosen (never actually configured/used), is left alone --
+// real home and no trips (never actually configured/used), is left alone --
 // exactly the same "configured vs not" signal Phase 9 step 3 already uses.
 export function migratePlanToSlots(plan: Plan): Plan {
   if (plan.slots) return plan;
-  if (!plan.home) return { ...plan, slots: [] };
+  const hasTrips = Object.values(plan.placements).some((p) => p.stops.length);
+  if (!plan.home && !hasTrips) return { ...plan, slots: [] };
 
   if (plan.semester) {
     // already using the dynamic generator (a friend's custom semester) --
@@ -870,7 +830,7 @@ export const usePlanStore = create<PlanStoreState>()(
           const now = Date.now();
           incoming.forEach((pl) => {
             const id = uid();
-            // a JSON export predates Plan.slots the same way an old
+            // a JSON export can predate Plan.slots the same way an old
             // localStorage save might -- migratePlanToSlots gives it real,
             // correctly-remapped slots instead of an empty calendar
             plans[id] = migratePlanToSlots({
@@ -884,6 +844,8 @@ export const usePlanStore = create<PlanStoreState>()(
               // public store action any caller could reach directly, so
               // this doesn't just trust whatever's on pl.placements.
               placements: sanitizePlacements(pl.placements),
+              // the file's own calendar: without it trips land on other dates
+              ...sanitizeCalendar(pl),
               created: now,
               updated: now,
             });
@@ -989,7 +951,7 @@ export const usePlanStore = create<PlanStoreState>()(
         set((state) => {
           const p = state.plans[id];
           if (!p) return state;
-          const { slots, placements, deletedAutoSlots } = recomputeSlots(p, semester);
+          const { slots, placements, deletedAutoSlots } = changeSemester(p, semester);
           return {
             plans: {
               ...state.plans,
@@ -1042,7 +1004,8 @@ export const usePlanStore = create<PlanStoreState>()(
           // a friend's plan that isn't set up yet is theirs to set up
           const theirs = !!active?.ownerId && !!state.userId && active.ownerId !== state.userId;
           if (active && !theirs && !active.home && !active.semester && semester) {
-            const { slots, placements, deletedAutoSlots } = recomputeSlots(active, semester);
+            // nobody is asked here, so nothing may be dropped
+            const { slots, placements, deletedAutoSlots } = changeSemester(active, semester, true);
             const now = Date.now();
             const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: now };
             refs = { ...state, plans: { ...state.plans, [activeId]: filled } };
