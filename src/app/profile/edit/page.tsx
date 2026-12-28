@@ -75,7 +75,7 @@ function EditProfileForm({ user }: { user: User }) {
   const router = useRouter();
   const [form, setForm] = useState<FormState | null>(null);
   const existing = form?.existing ?? null;
-  const draft = form && applyChanges(form.saved, form.changes);
+  const draft = form && applyChanges(form.saved, form.changes, !!existing);
   // Save goes ahead past a conflict only once it has both stopped for it and
   // had its note on screen.
   const [asked, setAsked] = useState<string[]>([]);
@@ -175,7 +175,7 @@ function EditProfileForm({ user }: { user: User }) {
     keepDraft(user.id, changes);
   };
   const change = (values: Partial<FormValues>) => {
-    setChanges(changeFields(form.saved, form.changes, values));
+    setChanges(changeFields(form.saved, form.changes, values, !isNew));
   };
   const set = <K extends keyof ProfileDraft>(k: K, v: ProfileDraft[K]) => {
     change({ [k]: v });
@@ -215,7 +215,7 @@ function EditProfileForm({ user }: { user: User }) {
 
   /** Whether this can be saved as it is. If not, says why on screen. */
   function readyToSave(state: FormState): boolean {
-    const values = applyChanges(state.saved, state.changes);
+    const values = applyChanges(state.saved, state.changes, !!state.existing);
     const found = validateDraft(values, { isNew: !state.existing, adultConfirmed: adult });
     if (availability === "taken" && !found.username && values.username !== state.saved.username) found.username = "That username is taken.";
     setErrors(found);
@@ -263,7 +263,7 @@ function EditProfileForm({ user }: { user: User }) {
     // that version, and stop if the student needs to look at something.
     for (let attempt = 0; attempt < 3; attempt++) {
       const { existing: row, saved, changes } = state;
-      const result = await saveOwnProfile(supabase, user.id, applyChanges(saved, changes), {
+      const result = await saveOwnProfile(supabase, user.id, applyChanges(saved, changes, !!row), {
         savedAt: row?.updated_at ?? null,
         avatarPath,
       });

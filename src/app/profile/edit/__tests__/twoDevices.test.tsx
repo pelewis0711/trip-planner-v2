@@ -334,6 +334,126 @@ describe.each(WAYS)("the same field changed on both, found out %s", (_, findOut)
   });
 });
 
+describe("changing things while your profile can't load", () => {
+  const offlineReload = async () => {
+    db.offline = true;
+    await reload();
+  };
+  const backOnline = async () => {
+    db.offline = false;
+    await returnToTab();
+    await save();
+  };
+  const addLanguage = async (l: string) => {
+    await type("[aria-label='Add a language']", l);
+    await click("Add");
+  };
+  const [a, b] = [{ label: "Pet", value: "Cat" }, { label: "Food", value: "Rice" }];
+  const addDetail = async () => {
+    const n = container.querySelectorAll("[aria-label$=' answer']").length + 1;
+    await click("+ Add your own detail");
+    await type(`[aria-label='Detail ${n} label']`, "Song");
+    await type(`[aria-label='Detail ${n} answer']`, "One");
+  };
+  const song = { label: "Song", value: "One" };
+
+  it.each([1, 2])("keeps a removed interest removed (%i failed loads)", async (loads) => {
+    write({ travel_interests: ["museums", "nightlife"] });
+    await open();
+    await click("Nightlife");
+    for (let i = 0; i < loads; i++) await offlineReload();
+    expect(pressed("Museums")).toBe(true);
+    await click("Beaches");
+    await backOnline();
+    expect(row().travel_interests).toEqual(["museums", "beaches"]);
+  });
+
+  it("keeps a removed language removed", async () => {
+    write({ languages: ["English", "French"] });
+    await open();
+    await click("Remove French");
+    await offlineReload();
+    await addLanguage("Czech");
+    await backOnline();
+    expect(row().languages).toEqual(["English", "Czech"]);
+  });
+
+  it("keeps a removed own detail removed", async () => {
+    write({ custom_details: [a, b] });
+    await open();
+    await click("Remove detail 2");
+    await offlineReload();
+    await addDetail();
+    await backOnline();
+    expect(row().custom_details).toEqual([a, song]);
+  });
+
+  it("doesn't bring back the old version of an edited own detail", async () => {
+    write({ custom_details: [a] });
+    await open();
+    await type("[aria-label='Detail 1 answer']", "Dog");
+    await offlineReload();
+    await addDetail();
+    await backOnline();
+    expect(row().custom_details).toEqual([{ label: "Pet", value: "Dog" }, song]);
+  });
+
+  it("still asks about an own detail also changed on the other device", async () => {
+    write({ custom_details: [a] });
+    await open();
+    await type("[aria-label='Detail 1 answer']", "Dog");
+    await offlineReload();
+    await addDetail();
+    write({ custom_details: [{ label: "Pet", value: "Fish" }] });
+    await backOnline();
+    expect(notices()).toHaveLength(1);
+    expect(row().custom_details).toEqual([{ label: "Pet", value: "Fish" }]);
+  });
+
+  it("keeps a removal after tapping something on and off again", async () => {
+    write({ travel_interests: ["nightlife"] });
+    await open();
+    await click("Nightlife");
+    await offlineReload();
+    await click("Beaches");
+    await click("Beaches");
+    await backOnline();
+    expect(row().travel_interests).toEqual([]);
+  });
+
+  it("keeps a cleared box cleared after typing in it and erasing", async () => {
+    write({ program: "CIEE" });
+    await open();
+    await type("#f-prog", "");
+    await offlineReload();
+    await type("#f-prog", "x");
+    await type("#f-prog", "");
+    await backOnline();
+    expect(row().program).toBeNull();
+  });
+
+  it("keeps a cleared choice cleared after tapping one on and off", async () => {
+    write({ gender: "woman" });
+    await open();
+    await click("Woman");
+    await offlineReload();
+    await click("Man");
+    await click("Man");
+    await backOnline();
+    expect(row().gender).toBeNull();
+  });
+
+  it("leaves a saved box alone when it was only typed in and erased", async () => {
+    write({ program: "CIEE" });
+    db.offline = true;
+    await open();
+    await type("#f-prog", "x");
+    await type("#f-prog", "");
+    await backOnline();
+    expect(row().program).toBe("CIEE");
+  });
+});
+
 describe("photos", () => {
   const pick = async () => {
     const input = el("input[type=file]");

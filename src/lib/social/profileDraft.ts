@@ -66,13 +66,16 @@ function listClash(from: unknown[], to: unknown[], saved: unknown[]) {
   return !same(to, saved) && from.some((x) => !has(to, x) && !has(saved, x)) && (added(to) || added(saved));
 }
 
-/** What the form shows: the saved profile with this form's changes on top. */
-export function applyChanges<T extends object>(saved: T, changes: Changes): T {
+/** What the form shows: the saved profile with this form's changes on top.
+ * `found` is false when there's no saved profile to go by (none yet, or it
+ * couldn't load): then a changed list shows as it was left, not combined with a
+ * blank one. */
+export function applyChanges<T extends object>(saved: T, changes: Changes, found: boolean): T {
   return Object.fromEntries(
     Object.entries(saved).map(([k, value]) => {
       const c = changes[k];
       if (!c) return [k, value];
-      return [k, Array.isArray(value) ? mergeList(c.from as unknown[], c.to as unknown[], value) : c.to];
+      return [k, found && Array.isArray(value) ? mergeList(c.from as unknown[], c.to as unknown[], value) : c.to];
     })
   ) as T;
 }
@@ -97,8 +100,8 @@ export function dropChange(changes: Changes, field: string): Changes {
   return Object.fromEntries(Object.entries(changes).filter(([k]) => !groupOf(field).includes(k)));
 }
 
-export function changeFields<T extends object>(saved: T, changes: Changes, values: Partial<T>): Changes {
-  const draft = applyChanges(saved, changes);
+export function changeFields<T extends object>(saved: T, changes: Changes, values: Partial<T>, found: boolean): Changes {
+  const draft = applyChanges(saved, changes, found);
   const conflicts = conflictingFields(saved, changes);
   let next = changes;
   for (const field of Object.keys(values) as (keyof T & string)[]) {
@@ -106,12 +109,15 @@ export function changeFields<T extends object>(saved: T, changes: Changes, value
     const to = (k: keyof T & string) => (k in values ? values[k] : draft[k]);
     const before = next;
     next = dropChange(next, field);
-    if (group.every((k) => same(to(k), saved[k]))) continue;
+    // Without a saved profile, matching the blank one doesn't undo an earlier change.
+    if (group.every((k) => same(to(k), saved[k]) && (found || !before[k] || same(to(k), before[k].from)))) continue;
     for (const k of group) {
-      next[k] = Array.isArray(saved[k])
-        ? // the list on screen already includes what was saved elsewhere
-          { from: saved[k], to: to(k), clash: conflicts.includes(k) }
-        : { from: before[k] ? before[k].from : saved[k], to: to(k) };
+      next[k] =
+        found && Array.isArray(saved[k])
+          ? // the list on screen already includes what was saved elsewhere
+            { from: saved[k], to: to(k), clash: conflicts.includes(k) }
+          : // keep what the change started from: a blank form says nothing about that
+            { from: before[k] ? before[k].from : saved[k], to: to(k), clash: before[k]?.clash };
     }
   }
   return next;
