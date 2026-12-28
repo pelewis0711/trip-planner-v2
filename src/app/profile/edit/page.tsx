@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import type { User } from "@supabase/supabase-js";
 import { createClient } from "@/lib/supabase/client";
 import { useAuthStore } from "@/lib/store/auth";
 import { fetchUserSettings } from "@/lib/supabase/settings";
@@ -29,6 +30,7 @@ import {
   type PublicProfileRow,
 } from "@/lib/social/profile";
 import { PERSONAL_INTERESTS, TRAVEL_INTERESTS } from "@/data/interests";
+import { clearProfileDraft, keepProfileChange, withProfileChanges } from "@/lib/social/profileDraft";
 import { AvatarError, resizeAvatar } from "@/lib/social/avatar";
 import Avatar from "@/components/social/Avatar";
 import Chip from "@/components/ui/Chip";
@@ -37,17 +39,27 @@ import { Segmented, cardClass, inputClass, labelClass } from "@/components/socia
 // Phase 26: create or edit your social profile (mockup screen 1). First visit
 // is "Create your profile", which needs the 18+ confirmation; host city and
 // semester dates are prefilled from onboarding. Who sees each field is set on
-// /settings/privacy -- everything starts private.
+// /settings/privacy -- everything starts private. Unsaved typing is kept in
+// this tab (profileDraft.ts), so opening that page doesn't lose it.
+
+/** What's typed: the profile, plus a language not yet added. */
+type FormValues = ProfileDraft & { new_language: string };
 
 type Availability = "idle" | "checking" | "available" | "taken" | "unknown";
 
-export default function EditProfilePage() {
-  const router = useRouter();
-  const user = useAuthStore((s) => s.user);
-  const authLoading = useAuthStore((s) => s.loading);
+const loadingMessage = <div className="mx-auto max-w-xl px-4 py-16 text-center text-sm text-muted">Loading…</div>;
 
+export default function EditProfilePage() {
+  const user = useAuthStore((s) => s.user);
+  // Keyed by account, so nothing on the form carries over to a different one.
+  return user ? <EditProfileForm key={user.id} user={user} /> : loadingMessage;
+}
+
+function EditProfileForm({ user }: { user: User }) {
+  const router = useRouter();
   const [existing, setExisting] = useState<PublicProfileRow | null>(null);
-  const [draft, setDraft] = useState<ProfileDraft | null>(null);
+  const [draft, setDraft] = useState<FormValues | null>(null);
+  const [loaded, setLoaded] = useState<FormValues | null>(null);
   const [adult, setAdult] = useState(false);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -56,22 +68,25 @@ export default function EditProfilePage() {
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
-  const [newLanguage, setNewLanguage] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
 
   // Load: own profile if it exists, otherwise a draft prefilled from onboarding.
   useEffect(() => {
-    if (authLoading || !user) return;
+    const show = (profile: ProfileDraft) => {
+      const values = { ...profile, new_language: "" };
+      setLoaded(values);
+      setDraft(withProfileChanges(user.id, values));
+    };
     (async () => {
       const supabase = createClient();
       const [row, settings] = await Promise.all([fetchOwnProfile(supabase, user.id), fetchUserSettings(supabase, user.id)]);
       if (row) {
         setExisting(row);
-        setDraft(rowToDraft(row));
+        show(rowToDraft(row));
         return;
       }
       const meta = user.user_metadata as { full_name?: string; name?: string } | undefined;
-      setDraft({
+      show({
         ...EMPTY_DRAFT,
         display_name: meta?.full_name ?? meta?.name ?? "",
         host_city: settings?.home_city ?? "",
@@ -82,7 +97,10 @@ export default function EditProfilePage() {
         abroad_end: settings?.default_semester?.end ?? "",
       });
     })();
-  }, [authLoading, user]);
+    // Once per account: `user` is a new object each time the sign-in refreshes
+    // (such as switching back to this tab), and reloading would erase typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id]);
 
   // Live "is this username free?" check, debounced.
   const normalized = draft ? normalizeUsername(draft.username) : "";
@@ -104,15 +122,17 @@ export default function EditProfilePage() {
   // Free the preview's blob: URL when it's replaced or the page closes.
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
-  if (!draft || !user) {
-    return <div className="mx-auto max-w-xl px-4 py-16 text-center text-sm text-muted">Loading…</div>;
-  }
+  if (!draft || !loaded) return loadingMessage;
 
   const isNew = !existing;
   const lockDays = existing ? daysUntilUsernameChange(existing.username_changed_at) : 0;
   const usernameLocked = lockDays > 0;
+  const change = (values: Partial<FormValues>) => {
+    setDraft({ ...draft, ...values });
+    for (const k of Object.keys(values) as (keyof FormValues)[]) keepProfileChange(user.id, k, loaded[k], values[k]);
+  };
   const set = <K extends keyof ProfileDraft>(k: K, v: ProfileDraft[K]) => {
-    setDraft({ ...draft, [k]: v });
+    change({ [k]: v });
     if (errors[k]) setErrors({ ...errors, [k]: undefined });
   };
   const toggleIn = (k: "travel_interests" | "personal_interests", slug: string) =>
@@ -132,7 +152,7 @@ export default function EditProfilePage() {
   }
 
   async function save() {
-    if (!draft || !user) return;
+    if (!draft) return;
     const found = validateDraft(draft, { isNew, adultConfirmed: adult });
     if (availability === "taken" && !found.username) found.username = "That username is taken.";
     setErrors(found);
@@ -163,6 +183,7 @@ export default function EditProfilePage() {
       setSaveError(profileSaveErrorMessage(result.error));
       return;
     }
+    clearProfileDraft();
     // Old photo file is no longer referenced: clean it up.
     const oldPath = existing?.avatar_path;
     if (oldPath && avatarPath !== undefined && avatarPath !== oldPath) await removeAvatarFile(supabase, oldPath);
@@ -181,7 +202,7 @@ export default function EditProfilePage() {
   return (
     <div className="mx-auto w-full max-w-xl px-4 pt-4 pb-10">
       <div className="flex items-center justify-between gap-3 py-2">
-        <Link href={existing ? `/u/${existing.username}` : "/"} className="flex h-11 items-center px-1 text-sm font-semibold text-muted">
+        <Link href={existing ? `/u/${existing.username}` : "/"} onClick={clearProfileDraft} className="flex h-11 items-center px-1 text-sm font-semibold text-muted">
           Cancel
         </Link>
         <h1 className="text-[17px] font-bold">{isNew ? "Create your profile" : "Edit profile"}</h1>
@@ -222,6 +243,7 @@ export default function EditProfilePage() {
               e.target.value = "";
             }}
           />
+          {photo && <p className="text-xs text-muted">Your new photo isn&apos;t kept until you save.</p>}
           {photoError && <p className="text-xs font-semibold text-danger">{photoError}</p>}
         </section>
 
@@ -330,12 +352,13 @@ export default function EditProfilePage() {
                 className="flex gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const l = newLanguage.trim();
-                  if (l && !draft.languages.some((x) => x.toLowerCase() === l.toLowerCase())) set("languages", [...draft.languages, l]);
-                  setNewLanguage("");
+                  const l = draft.new_language.trim();
+                  const isNewOne = l && !draft.languages.some((x) => x.toLowerCase() === l.toLowerCase());
+                  change({ new_language: "", ...(isNewOne ? { languages: [...draft.languages, l] } : {}) });
+                  if (errors.languages) setErrors({ ...errors, languages: undefined });
                 }}
               >
-                <input aria-label="Add a language" className={inputClass} placeholder="Add a language" maxLength={LIMITS.languageLen} value={newLanguage} onChange={(e) => setNewLanguage(e.target.value)} />
+                <input aria-label="Add a language" className={inputClass} placeholder="Add a language" maxLength={LIMITS.languageLen} value={draft.new_language} onChange={(e) => change({ new_language: e.target.value })} />
                 <button type="submit" className="btn btn-secondary btn-md">Add</button>
               </form>
             )}

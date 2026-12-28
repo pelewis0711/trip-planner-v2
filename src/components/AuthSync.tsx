@@ -12,6 +12,7 @@ import { createPlanSync } from "@/lib/supabase/planSync";
 import { fetchUserSettings, saveUserSettings, rowToOnboardingValues } from "@/lib/supabase/settings";
 
 import { freeWeekends } from "@/lib/social/friends";
+import { clearProfileDraft } from "@/lib/social/profileDraft";
 import { syncFreeWeekends } from "@/lib/supabase/friends";
 
 /** Mounted once in the root layout. Tracks Supabase auth state, merges local
@@ -144,6 +145,7 @@ export default function AuthSync() {
       onUser(session?.user ?? null);
       if (event === "SIGNED_OUT") {
         loadedFor = null;
+        clearProfileDraft();
         usePlanStore.getState().setUserId(null);
       }
     });
