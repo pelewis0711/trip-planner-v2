@@ -76,8 +76,13 @@ function EditProfileForm({ user }: { user: User }) {
   const [form, setForm] = useState<FormState | null>(null);
   const existing = form?.existing ?? null;
   const draft = form && applyChanges(form.saved, form.changes);
-  // Conflicts the student has been pointed to; Save goes ahead only past these.
-  const [seen, setSeen] = useState<string[]>([]);
+  // Save goes ahead past a conflict only once it has both stopped for it and
+  // had its note on screen.
+  const [asked, setAsked] = useState<string[]>([]);
+  const [shown, setShown] = useState<string[]>([]);
+  // Why Save last stopped: these notes, or an ordinary error. A new object each
+  // time, so stopping twice for the same reason moves the page twice.
+  const [stopped, setStopped] = useState<{ notes?: string[] } | null>(null);
   const [adult, setAdult] = useState(false);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -147,6 +152,19 @@ function EditProfileForm({ user }: { user: User }) {
   // Free the preview's blob: URL when it's replaced or the page closes.
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
+  // Once the page shows why Save stopped, go there. A plain jump, not a smooth
+  // scroll, so there's no motion to reduce; centred, clear of the
+  // bars (the scroll margins).
+  useEffect(() => {
+    if (!stopped) return;
+    const { notes } = stopped;
+    const target = notes
+      ? [...document.querySelectorAll<HTMLElement>("[data-conflict]")].find((n) => notes.includes(n.dataset.conflict!))
+      : document.querySelector<HTMLElement>("[data-error]");
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+  }, [stopped]);
+
   if (!form || !draft) return loadingMessage;
 
   const isNew = !existing;
@@ -179,7 +197,7 @@ function EditProfileForm({ user }: { user: User }) {
             id: `${field} ${JSON.stringify([saved[field], field === "gender" && saved.gender_custom])}`,
           })),
         ];
-  const conflicts = conflictsIn(form).map((c) => c.field);
+  const conflicts = conflictsIn(form);
 
   async function pickPhoto(file: File | undefined) {
     if (!file) return;
@@ -202,15 +220,17 @@ function EditProfileForm({ user }: { user: User }) {
     if (availability === "taken" && !found.username && values.username !== state.saved.username) found.username = "That username is taken.";
     setErrors(found);
     if (Object.values(found).some(Boolean)) {
-      setSaveError("Fix the highlighted fields first.");
+      setSaveError("Not saved. Fix the highlighted fields first.");
+      setStopped({});
       return false;
     }
     const ids = conflictsIn(state).map((c) => c.id);
-    if (ids.every((id) => seen.includes(id))) return true;
-    setSeen(ids);
-    setSaveError("Some details were also changed on another device. Check the marked fields, then save again.");
-    // The button may be far from the marked field.
-    setTimeout(() => document.querySelector("[data-conflict]")?.scrollIntoView?.({ block: "center" }));
+    const unseen = ids.filter((id) => !asked.includes(id) || !shown.includes(id));
+    if (!unseen.length) return true;
+    setAsked(ids);
+    const notShown = unseen.filter((id) => !shown.includes(id));
+    setStopped({ notes: notShown.length ? notShown : unseen });
+    setSaveError("Not saved. Some details were also changed on another device. Check the marked fields, then save again.");
     return false;
   }
 
@@ -269,10 +289,11 @@ function EditProfileForm({ user }: { user: User }) {
 
   /** Under a field that was also changed elsewhere. What's typed here stays. */
   const note = (field: keyof FormValues | "photo", label?: string) => {
-    if (!conflicts.includes(field)) return null;
+    const id = conflicts.find((c) => c.field === field)?.id;
+    if (!id) return null;
     const there = field === "photo" ? "" : savedText(field, form.saved);
     return (
-      <div data-conflict role="status" className="flex flex-col items-start gap-1.5 rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs text-ink">
+      <ConflictNote id={id} onShown={setShown}>
         <p className="wrap-anywhere">
           {label && <b>{label}: </b>}
           {field === "photo"
@@ -296,13 +317,13 @@ function EditProfileForm({ user }: { user: User }) {
         >
           Use the saved version
         </button>
-      </div>
+      </ConflictNote>
     );
   };
 
   const err = (k: keyof DraftErrors) =>
     errors[k] ? (
-      <p className="text-xs font-semibold text-danger" role="alert">
+      <p data-error tabIndex={-1} className="scroll-mt-40 scroll-mb-20 text-xs font-semibold text-danger" role="alert">
         {errors[k]}
       </p>
     ) : null;
@@ -320,6 +341,12 @@ function EditProfileForm({ user }: { user: User }) {
           {saving ? "Saving…" : "Save"}
         </button>
       </div>
+      {/* Stays in view under the app header while the page moves to the problem. */}
+      {saveError && (
+        <p className="sticky top-[4.5rem] z-10 mb-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-sm font-semibold text-accent-hover shadow-sm" role="alert">
+          {saveError}
+        </p>
+      )}
 
       <div className="flex flex-col gap-3.5">
         <section className="flex flex-col items-center gap-2.5 py-1">
@@ -544,7 +571,7 @@ function EditProfileForm({ user }: { user: User }) {
         )}
 
         {saveError && (
-          <p className="rounded-xl bg-accent-soft px-3.5 py-3 text-sm font-semibold text-accent-hover" role="alert">
+          <p className="rounded-xl bg-accent-soft px-3.5 py-3 text-sm font-semibold text-accent-hover">
             {saveError}
           </p>
         )}
@@ -552,6 +579,37 @@ function EditProfileForm({ user }: { user: User }) {
           {saving ? "Saving…" : isNew ? "Create profile" : "Save changes"}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** A note about a change saved elsewhere. Reports once it has been readable, in
+ * the part of the screen not covered by the bars, for a full second. */
+function ConflictNote({ id, onShown, children }: {
+  id: string; onShown: React.Dispatch<React.SetStateAction<string[]>>; children: React.ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const { intersectionRect, boundingClientRect, rootBounds } = entries[entries.length - 1];
+        // All of it, or a screenful if it's taller than the screen.
+        const needed = Math.min(boundingClientRect.height, rootBounds?.height ?? Infinity) * 0.9;
+        clearTimeout(timer);
+        if (needed > 0 && intersectionRect.height >= needed) timer = setTimeout(() => onShown((ids) => [...ids, id]), 1000);
+      },
+      { rootMargin: "-160px 0px -70px 0px", threshold: [0, 0.2, 0.4, 0.6, 0.8, 0.9, 1] }
+    );
+    observer.observe(ref.current!);
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
+  }, [id, onShown]);
+  return (
+    <div ref={ref} data-conflict={id} tabIndex={-1} role="status" className="flex scroll-mt-40 scroll-mb-20 flex-col items-start gap-1.5 rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs text-ink">
+      {children}
     </div>
   );
 }

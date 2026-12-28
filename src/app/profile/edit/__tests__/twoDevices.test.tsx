@@ -92,7 +92,21 @@ async function click(label: string) {
   expect(b, label).toBeTruthy();
   await act(async () => b!.click());
 }
-const save = () => click("Save changes");
+/** The browser telling the page which notes are on screen, and time passing. */
+const watching = new Set<{ el: Element; tell: (entries: object[]) => void }>();
+const look = (visible = true, ms = 1000) =>
+  act(async () => {
+    const at = (height: number) => ({ height });
+    for (const w of watching) w.tell([{ intersectionRect: at(visible ? 40 : 0), boundingClientRect: at(40), rootBounds: at(500) }]);
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+/** Save, having read whatever notes were already there. */
+const save = async () => {
+  await look();
+  await click("Save changes");
+};
+/** Where the page moved to, checked as it happens. */
+const scrolledTo: { text: string; usable: boolean }[] = [];
 const pressed = (label: string) =>
   [...container.querySelectorAll("button")].find((x) => x.textContent === label)!.getAttribute("aria-pressed") === "true";
 
@@ -116,6 +130,18 @@ beforeEach(async () => {
   db.beforeWrite = null;
   db.removed = [];
   write(base);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  watching.clear();
+  scrolledTo.length = 0;
+  vi.stubGlobal("IntersectionObserver", class {
+    mine = { el: null as unknown as Element, tell: this.tell };
+    constructor(private tell: (entries: object[]) => void) { this.mine.tell = tell; }
+    observe(target: Element) { this.mine.el = target; watching.add(this.mine); }
+    disconnect() { watching.delete(this.mine); }
+  });
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolledTo.push({ text: this.textContent!, usable: this.isConnected && !this.closest("[inert]") });
+  };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.spyOn(console, "error").mockImplementation(() => {});
   URL.createObjectURL = () => "blob:x";
@@ -128,6 +154,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -382,5 +409,84 @@ describe("saving", () => {
     expect(notices()).toHaveLength(1);
     await save();
     expect(row().bio).toBe("Mine");
+  });
+});
+
+describe("when Save stops", () => {
+  const clash = async () => {
+    write({ bio: "Old" });
+    await open();
+    await type("#f-bio", "Mine");
+    write({ bio: "Theirs" });
+  };
+  /** The message right after the title row that holds the top Save button. */
+  const besideTopSave = () => el("h1").parentElement!.nextElementSibling!;
+
+  it.each(["Save", "Save changes"])("goes to the note, from the %s button", async (button) => {
+    await clash();
+    await click(button);
+    expect(scrolledTo).toEqual([{ text: expect.stringContaining("“Theirs”"), usable: true }]);
+    expect(document.activeElement!.textContent).toContain("“Theirs”");
+    expect(besideTopSave().getAttribute("role")).toBe("alert");
+    expect(besideTopSave().textContent).toContain("Not saved.");
+    expect(el("button.w-full").previousElementSibling!.textContent).toContain("Not saved.");
+  });
+
+  it("never saves over the other device until the note has really been on screen", async () => {
+    await clash();
+    await click("Save");
+    await click("Save");
+    await look(false);
+    await click("Save");
+    await look(true, 300); // a double tap, or scrolling past
+    await look(false);
+    await click("Save");
+    expect(row().bio).toBe("Theirs");
+    expect(scrolledTo).toHaveLength(4);
+    await look();
+    await click("Save");
+    expect(row().bio).toBe("Mine");
+  });
+
+  it("shows each note in turn when there are several", async () => {
+    write({ bio: "Old", program: "CIEE" });
+    await open();
+    await type("#f-bio", "Mine");
+    await type("#f-prog", "Mine too");
+    write({ bio: "Theirs", program: "CEA" });
+    await click("Save");
+    expect(scrolledTo.at(-1)!.text).toContain("“CEA”");
+    const bio = [...watching].filter((w) => w.el.textContent!.includes("“Theirs”"));
+    bio.forEach((w) => watching.delete(w)); // still below the screen
+    await look();
+    await click("Save");
+    expect(scrolledTo.at(-1)!.text).toContain("“Theirs”");
+    expect(row()).toMatchObject({ bio: "Theirs", program: "CEA" });
+    bio.forEach((w) => watching.add(w));
+    await look();
+    await click("Save");
+    expect(row()).toMatchObject({ bio: "Mine", program: "Mine too" });
+  });
+
+  it("goes to the first ordinary error too, every time", async () => {
+    await open();
+    await type("#f-grad", "20");
+    await type("#f-name", "");
+    await click("Save");
+    expect(scrolledTo).toEqual([{ text: "Add your name.", usable: true }]);
+    expect(document.activeElement!.textContent).toBe("Add your name.");
+    expect(besideTopSave().textContent).toContain("Not saved.");
+    await type("#f-name", "Ada");
+    await click("Save");
+    expect(document.activeElement!.textContent).toBe("Use a 4-digit year.");
+  });
+
+  it("stays put when there's nothing on the form to fix", async () => {
+    await open();
+    await type("#f-bio", "Hi");
+    db.offline = true;
+    await click("Save");
+    expect(scrolledTo).toEqual([]);
+    expect(besideTopSave().textContent).toContain("Couldn't save");
   });
 });

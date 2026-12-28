@@ -83,6 +83,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   vi.spyOn(console, "error").mockImplementation(() => {});
   mocks.fetchOwnProfile.mockResolvedValue(null);
   mocks.saveOwnProfile.mockResolvedValue({ ok: true, row: saved() });
