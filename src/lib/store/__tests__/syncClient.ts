@@ -49,6 +49,12 @@ export function syncClient(db: PGlite, user: string) {
     return job;
   };
   const supabase = {
+    auth: {
+      getSession: async () => ({
+        data: { session: { access_token: "t", expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: user } } },
+        error: null,
+      }),
+    },
     from: (table: string) => ({
       select: () => ({
         eq: (col: string, v: string) => run("select", `select * from ${table} where ${col}=${q(v)}`),

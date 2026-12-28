@@ -121,14 +121,14 @@ describe("what the database returns", () => {
     expect(await names(STRANGER)).toEqual([]);
   });
 
-  it("leaves out a name with an @ in it, even for a friend", async () => {
+  it("only returns names", async () => {
     await befriend(OWNER, COLLAB);
     await admin(`update public_profiles set display_name='owner@illinois.edu' where id='${OWNER}'`);
     expect(await names(COLLAB)).toEqual([{ id: COLLAB, display_name: "Cory Collab" }]);
   });
 
   it.each([["owner", OWNER], ["collaborator", COLLAB], ["stranger", STRANGER], ["signed-out visitor", null]])(
-    "tables and lookups give the %s only their own address",
+    "tables and lookups for the %s",
     async (_, me) => {
       await befriend(OWNER, COLLAB);
       await admin(`update social_settings set discoverable=true;
@@ -143,6 +143,7 @@ describe("what the database returns", () => {
         "select * from get_shared_plan('view1')",
         "select * from get_shared_plan('collab1')",
         "select get_shared_plan_owner_email('view1')",
+        "select get_shared_plan_editor_name('view1')",
         `select * from get_visible_names(${idList})`,
         "select search_people()",
         "select suggest_people()",
@@ -224,7 +225,7 @@ describe("plans already saved in a browser", () => {
     id: "p1", name: "Spring", placements: {}, slots: [], updated: 5, created: 1, ownerId: OWNER, lastEditedBy, lastEditedAt: 7,
   });
 
-  it("drops an old address and keeps everything else, for every account in the browser", () => {
+  it("keep everything else when the last editor's name is refreshed, for every account in the browser", () => {
     const state = migratePersistedPlans(
       {
         plans: { p1: plan("owner@illinois.edu"), p2: plan("Olive Owner") },

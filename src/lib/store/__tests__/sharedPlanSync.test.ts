@@ -604,6 +604,94 @@ describe("what belongs to the account, not to the plan", () => {
   });
 });
 
+describe("a friend's plan that stops being shared", () => {
+  const people = (ids: string[]) => db.exec(`reset role; update plans set collaborator_ids='{${ids}}' where id='${ID}'`);
+  const mine = (x: Browser) => Object.values(x.state().plans).filter((p) => p.name.endsWith("(my copy)"));
+  const breakIt = () => db.exec(`reset role; update plans set data = jsonb_set(data, '{slots}', '"x"') where id='${ID}'`);
+  const unreadable = (x: Browser) => x.state().mergeNotices.filter((n) => n.unreadable).length;
+
+  it("isn't merged, saved, remembered or announced, and the friend's plan is untouched", async () => {
+    await a.editAndSave(() => store().setBudget(100)); // would be a clash
+    const before = await saved();
+    await people([]);
+    await b.editAndSave(() => store().setBudget(200));
+    const saves = b.saves();
+    for (let i = 0; i < 2; i++) await b.save().then(b.open);
+    expect(b.plan()).toMatchObject({ budget: 200, sharingEnded: 0 });
+    expect([b.state().knownCopies[ID], b.state().mergeNotices, b.state().pendingSyncIds]).toEqual([undefined, [], []]);
+    expect(b.saves()).toBe(saves);
+    expect(await saved()).toEqual(before);
+  });
+
+  it("kept as their own plan: saves on its own, and rejoining brings the friend's back beside it", async () => {
+    await people([]);
+    await b.editAndSave(add("w5", "rome"));
+    await b.editAndSave(() => store().keepEndedPlan(ID));
+    const own = b.state().activeId;
+    expect(own).not.toBe(ID);
+    expect(b.state().pendingSyncIds).toEqual([]);
+    await b.editAndSave(add("w6", "paris"));
+    expect(trips(await saved(), "w5")).toEqual([]);
+    await people([B]);
+    await b.open();
+    expect([trips(b.plan(), "w1"), trips(b.plan(), "w5")]).toEqual([["vienna"], []]);
+    expect(trips(b.state().plans[own], "w6")).toEqual(["paris"]);
+    expect(notices(b)).toEqual([]);
+    // and each merges as itself from here on
+    await a.editAndSave(add("w3", "budapest"));
+    await b.editAndSave(add("w8", "rome"));
+    expect(["w3", "w5", "w8"].map((w) => trips(b.plan(), w))).toEqual([["budapest"], [], ["rome"]]);
+  });
+
+  it("shared again: an edit that never got there is kept as a copy, even if the app closed before trying to save it", async () => {
+    await b.at(add("w5", "rome"));
+    await people([]);
+    await b.open();
+    expect(b.plan().sharingEnded).toBe(0);
+    await people([B]);
+    await b.open();
+    expect(trips(b.plan(), "w5")).toEqual([]);
+    expect(mine(b).map((p) => trips(p, "w5"))).toEqual([["rome"]]);
+    expect(trips(await saved(), "w5")).toEqual([]);
+    expect([notices(b), b.state().pendingSyncIds]).toEqual([[], []]);
+  });
+
+  it("shared again with nothing unsaved: just the friend's current plan", async () => {
+    await b.editAndSave(add("w5", "rome"));
+    await people([]);
+    await b.open();
+    await a.editAndSave(add("w3", "budapest"));
+    await people([B]);
+    await b.open();
+    expect([mine(b), trips(b.plan(), "w3"), trips(b.plan(), "w5"), notices(b)]).toEqual([[], ["budapest"], ["rome"], []]);
+  });
+
+  it("one that can't be read isn't taken for one that's no longer shared", async () => {
+    await b.at(add("w5", "rome"));
+    await breakIt();
+    for (let i = 0; i < 2; i++) await b.open().then(b.save);
+    expect(b.plan().sharingEnded).toBeUndefined();
+    expect([b.plan().collaboratorIds, b.state().pendingSyncIds, unreadable(b)]).toEqual([[B], [ID], 1]);
+  });
+
+  it("nor the other way round, also when one becomes the other", async () => {
+    await breakIt();
+    await b.open();
+    expect(unreadable(b)).toBe(1);
+    await people([]);
+    await b.open();
+    expect(b.plan().sharingEnded).toBeDefined();
+    expect(unreadable(b)).toBe(0); // one message about it, the right one
+    // shared again but still unreadable: it isn't "no longer shared" any more
+    await people([B]);
+    await b.open();
+    expect(Object.values(b.state().plans).filter((p) => p.sharingEnded !== undefined)).toEqual([]);
+    expect([unreadable(b), mine(b).map((p) => trips(p, "w1"))]).toEqual([1, [["vienna"]]]);
+    await b.open();
+    expect(mine(b)).toHaveLength(1);
+  });
+});
+
 describe("the database function", () => {
   beforeAll(async () => {
     const sql = readFileSync(MIGRATION, "utf8");
