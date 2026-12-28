@@ -16,8 +16,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { HOMES } from "@/data/homes";
 import { resolveHome } from "@/lib/resolveHome";
-import { smartDefaultSemester, type Term } from "@/lib/calc/onboarding";
-import type { SemesterConfig } from "@/lib/calc/semester";
+import { describeDates, isUsualDates, smartDefaultSemester, type Term } from "@/lib/calc/onboarding";
+import { termOf, type SemesterConfig } from "@/lib/calc/semester";
 import CityLookup from "@/components/CityLookup";
 import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
 import ProgramSearchPicker from "@/components/ProgramSearchPicker";
@@ -107,6 +107,20 @@ export default function OnboardingFlow({
   // from.
   const [pickerKey, setPickerKey] = useState(0);
 
+  /** A term comes with its dates. The student's own dates or breaks are only
+   * replaced after a yes. */
+  function chooseTerm(next: Term) {
+    const usual = smartDefaultSemester(next);
+    if (!isUsualDates(semester)) {
+      const over = semester.end < new Date().toISOString().slice(0, 10);
+      if (semesterIsValid(semester) && termOf(semester) === next && !over) return setTerm(next);
+      if (!confirm(`Replace the dates and breaks you have now with the usual ${next} dates, ${describeDates(usual)}? You can change them afterwards.`)) return;
+    }
+    setTerm(next);
+    setSemester(usual);
+    setPickerKey((k) => k + 1); // no longer filled in from a program
+  }
+
   function chooseHost(c: HostCity) {
     setHostCity(c.city);
     setHostCountry(c.country);
@@ -173,7 +187,7 @@ export default function OnboardingFlow({
           <h3 className={heading}>Which term?</h3>
           <div className="segmented" role="group" aria-label="Term">
             {(["fall", "spring", "winter"] as Term[]).map((t) => (
-              <button key={t} type="button" aria-pressed={term === t} onClick={() => setTerm(t)} className="capitalize">
+              <button key={t} type="button" aria-pressed={term === t} onClick={() => chooseTerm(t)} className="capitalize">
                 {t}
               </button>
             ))}

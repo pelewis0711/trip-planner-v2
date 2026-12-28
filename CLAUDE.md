@@ -980,6 +980,7 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - Anything not kept, or combined, goes in `mergeNotices`, shown by `MergeNotices.tsx` until dismissed. Never drop an edit without one.
 - When the semester differs, weekends are matched by **date**, never by id (the app used to renumber `w5`).
 - **A weekend's id never comes to mean other dates** (branch `fix-semester-dates`): trips, votes and comments are found by it. New semester dates go through `changeSemester()` (`calc/changeSemester.ts`), never `generateSlots()` over an existing calendar. Show `semesterWarning()` and get a yes first; where nobody can be asked, pass `keepLost`. Never read a number out of an id.
+- **A term button always comes with its dates** (`chooseTerm` in `OnboardingFlow.tsx`, `smartDefaultSemester`). Dates or breaks the student entered are only replaced after a yes. `termOf()` names the term that dates are for; never hard-code "spring".
 - Newest `updated` still decides which plans need saving, but no longer which copy wins.
 
 - An account plan always has an `ownerId`; `mergeRemote` and `mergeAccount` ignore anything without one (a plan opened signed out). `id`, `name`, `readOnly` and `ownerId` come from the row, never from a plan's contents.

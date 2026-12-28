@@ -13,6 +13,7 @@ import { fetchUserSettings, saveUserSettings, rowToOnboardingValues } from "@/li
 
 import { freeWeekends } from "@/lib/social/friends";
 import { syncFreeWeekends } from "@/lib/supabase/friends";
+import { termOf } from "@/lib/calc/semester";
 
 /** Mounted once in the root layout. Tracks Supabase auth state, merges local
  * plans into the account on sign-in (both plans you own and ones you
@@ -80,7 +81,7 @@ export default function AuthSync() {
                 host,
                 hostUniversity: "",
                 homeUniversity: "",
-                term: "spring",
+                term: termOf(defaultSemester),
                 semester: defaultSemester,
                 studyingInEurope: defaultStudyingInEurope,
                 currency: defaultCurrency,

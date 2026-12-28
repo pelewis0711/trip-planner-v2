@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SEMESTER, generateSlots, type SemesterConfig } from "@/lib/calc/semester";
 import { changeSemester, semesterWarning, slotRange, weekendRows } from "@/lib/calc/changeSemester";
+import { smartDefaultSemester } from "@/lib/calc/onboarding";
 import { parsePlanFile } from "@/lib/planIO";
 import { slotsToBeLost, usePlanStore, type Plan } from "@/lib/store/plan";
 
@@ -156,7 +157,7 @@ describe("random edits, then random semester dates", () => {
     (id) => store().deleteSlot(id),
     () => store().addSlot(`Mine ${n(99)}`, [4, 1 + n(9)], [4, 10 + n(9)], "special"),
   ];
-  const semesters = (): SemesterConfig => ({
+  const semesters = (): SemesterConfig => n(6) === 0 ? smartDefaultSemester(pick(["fall", "spring", "winter"]), new Date(pick([2026, 2027]), 6, 1)) : ({
     start: pick(["2027-01-10", "2027-01-24", "2027-02-10", "2027-02-20"]),
     end: pick(["2027-05-24", "2027-05-10", "2027-06-10"]),
     breaks: [...(n(4) ? S.breaks : []), ...(n(2) ? [{ id: "x", label: "Reading week", start: "2027-02-22", end: "2027-03-01", kind: "break" as const }] : [])],
@@ -168,7 +169,7 @@ describe("random edits, then random semester dates", () => {
       usePlanStore.setState(initial, true);
       store().setOnboardingDefaults("Prague", S, true, "USD");
       for (let again = 0; again < 3; again++) {
-        for (let i = 0; i < 4; i++) pick(edits)(pick(plan().slots!).id);
+        for (let i = 0; i < 4 && plan().slots!.length; i++) pick(edits)(pick(plan().slots!).id);
         const before = plan();
         const next = n(5) ? semesters() : before.semester!;
         const { lost, lostNotes, moved } = changeSemester(before, next);

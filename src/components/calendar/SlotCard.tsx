@@ -20,6 +20,10 @@ const fromDateValue = (v: string): [number, number] | null => {
   return m && d ? [m, d] : null;
 };
 
+/** Only a slot from November or December into January or February goes over New Year. */
+const endsBeforeStart = ({ s, e }: Pick<Slot, "s" | "e">) =>
+  (e[0] - s[0] || e[1] - s[1]) < 0 && !(s[0] >= 11 && e[0] <= 2);
+
 export default function SlotCard({
   slot,
   placement,
@@ -64,10 +68,18 @@ export default function SlotCard({
   const [label, setLabel] = useState(slot.label);
   const [note, setNote] = useState(slot.note ?? "");
   const currency = usePlanStore((s) => s.defaultCurrency);
+  // while its first and last day are being changed, before they fit together
+  const [draft, setDraft] = useState<Pick<Slot, "s" | "e"> | null>(null);
 
   if (editMode) {
     const startValue = toDateValue(year, slot.s);
     const endValue = toDateValue(year, slot.e);
+    const setDates = (change: Partial<Pick<Slot, "s" | "e">>) => {
+      const next = { s: slot.s, e: slot.e, ...draft, ...change };
+      if (endsBeforeStart(next)) return setDraft(next);
+      setDraft(null);
+      onUpdateDates?.(next.s, next.e);
+    };
     return (
       <div className="space-y-2 rounded-card border border-border bg-surface p-3.5">
         <div className="flex items-center gap-2">
@@ -97,7 +109,7 @@ export default function SlotCard({
             defaultValue={startValue}
             onChange={(e) => {
               const d = fromDateValue(e.target.value);
-              if (d) onUpdateDates?.(d, slot.e);
+              if (d) setDates({ s: d });
             }}
             className="field field-sm min-w-0"
           />
@@ -107,11 +119,14 @@ export default function SlotCard({
             defaultValue={endValue}
             onChange={(e) => {
               const d = fromDateValue(e.target.value);
-              if (d) onUpdateDates?.(slot.s, d);
+              if (d) setDates({ e: d });
             }}
             className="field field-sm min-w-0"
           />
         </div>
+        {endsBeforeStart(draft ?? slot) && (
+          <p role="alert" className="text-sm text-danger">The last day can&apos;t be before the first day.{draft && " Not saved yet."}</p>
+        )}
         <input
           value={note}
           onChange={(e) => setNote(e.target.value)}

@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { Plan } from "@/lib/store/plan";
 import { usePlanStore } from "@/lib/store/plan";
 import { semesterWarning } from "@/lib/calc/changeSemester";
-import type { SemesterConfig } from "@/lib/calc/semester";
+import { termOf, type SemesterConfig } from "@/lib/calc/semester";
 import { smartDefaultSemester } from "@/lib/calc/onboarding";
 import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
 import Dialog from "@/components/ui/Dialog";
@@ -13,11 +13,11 @@ import ProgramSearchPicker from "@/components/ProgramSearchPicker";
 // Neutral, computed-from-today starting point (same helper onboarding uses)
 // -- NOT a hardcoded date range, so this panel never surfaces one specific
 // student's program as if it were everyone's default.
-const BLANK_TEMPLATE = smartDefaultSemester("spring");
+const template = (plan: Plan) => smartDefaultSemester(termOf(plan.semester));
 
 export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: () => void }) {
   const regenerateSlotsFor = usePlanStore((s) => s.regenerateSlotsFor);
-  const [form, setForm] = useState<SemesterConfig>(plan.semester ?? BLANK_TEMPLATE);
+  const [form, setForm] = useState<SemesterConfig>(plan.semester ?? template(plan));
   const [pickerKey, setPickerKey] = useState(0);
 
   // "warn me first instead of silently deleting" -- named here, confirmed
@@ -43,7 +43,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
             Save dates
           </button>
           <button type="button" onClick={onClose} className="btn btn-quiet btn-md">Cancel</button>
-          <button type="button" onClick={() => setForm(BLANK_TEMPLATE)} className="btn btn-quiet btn-md ml-auto">
+          <button type="button" onClick={() => setForm(template(plan))} className="btn btn-quiet btn-md ml-auto">
             Start over
           </button>
         </div>

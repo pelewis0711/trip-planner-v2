@@ -6,7 +6,7 @@
 // placed trips).
 import type { Slot, SlotKind } from "@/data/slots";
 import type { Plan } from "@/lib/store/plan";
-import { postFinalsBreak } from "./onboarding";
+import { postFinalsBreak, type Term } from "./onboarding";
 
 export interface CustomBreak {
   id: string;
@@ -192,6 +192,12 @@ export function isBeyond(slot: Slot, semester: SemesterConfig, generated: Slot[]
 
 export function getSlotsForPlan(plan: Plan): Slot[] {
   return plan.slots ?? [];
+}
+
+/** The term these dates are for, as onboarding and Settings name it. */
+export function termOf(semester: SemesterConfig | undefined): Term {
+  const season = describeTerm(semester)?.season;
+  return season === "Fall" ? "fall" : season === "Winter" ? "winter" : "spring";
 }
 
 export type Season = "Winter" | "Spring" | "Summer" | "Fall";
