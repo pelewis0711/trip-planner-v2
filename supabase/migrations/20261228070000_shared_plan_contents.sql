@@ -6,7 +6,8 @@
 -- get_shared_plan() is what the shared-plan page calls. It now fills in only
 -- what that page and Compare show: the plan, whose it is, and when it was last
 -- edited (and by whom, under the same profile privacy rule as
--- get_visible_names). The columns are the same as before, so any version of the
+-- get_visible_names). Signed-out visitors aren't shown names, so whose it is and
+-- who edited it are filled in for signed-in viewers only. The columns are the same as before, so any version of the
 -- app can read the reply; the others are empty, and so is any column added to
 -- plans later until it's added to the list below. is_edit_link() tells the page
 -- whether to offer "Edit together".
@@ -25,13 +26,13 @@ as $$
   from public.plans p
   cross join lateral jsonb_populate_record(null::public.plans, jsonb_build_object(
     'id', p.id,
-    'user_id', p.user_id,
+    'user_id', case when auth.uid() is not null then p.user_id end,
     'name', p.name,
     'data', p.data,
     'collaborator_ids', '[]'::jsonb,
     'last_edited_by', case
-      when p.last_edited_by = p.user_id
-        or (auth.uid() is not null and public.wn_can_see_identity(p.last_edited_by))
+      when auth.uid() is not null
+        and (p.last_edited_by = p.user_id or public.wn_can_see_identity(p.last_edited_by))
       then p.last_edited_by end,
     'last_edited_at', p.last_edited_at
   )) r

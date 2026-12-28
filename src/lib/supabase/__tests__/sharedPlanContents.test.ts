@@ -90,7 +90,7 @@ const people: [string, string | null][] = [
 
 describe("opening a link", () => {
   it.each(people)("the reply holds what the page shows: %s", async (_, me) => {
-    const base = { id: "p1", user_id: OWNER, name: "Spring", data: JSON.parse(DATA) };
+    const base = { id: "p1", ...(me && { user_id: OWNER }), name: "Spring", data: JSON.parse(DATA) };
     const [view] = await as(me, "select * from get_shared_plan('view1')");
     const [edit] = await as(me, "select * from get_shared_plan('edit1')");
     // the date and, for the collaborator, their own id as last editor
@@ -117,7 +117,7 @@ describe("opening a link", () => {
     await admin(`update social_settings set discoverable=false`);
     expect(await editor(STRANGER)).toBeNull();
     await admin(`update plans set last_edited_by=user_id where id='p1'`);
-    for (const [, me] of people) expect(await editor(me)).toBe(OWNER);
+    for (const [, me] of people) expect(await editor(me)).toBe(me && OWNER);
   });
 
   it.each(people)("an unknown or empty link finds nothing: %s", async (_, me) => {
@@ -175,6 +175,23 @@ describe("joining, Compare and the owner's own links", () => {
   it("a collaborator can still send a trip card with the view link", async () => {
     await createPlanSync(client(COLLAB)).load(COLLAB);
     expect(store().plans.p1.shareViewToken).toBe("view1");
+  });
+
+  it("a plan added while signed out is still there, view only, after signing in", async () => {
+    store().addSharedPlan((await getSharedPlan(client(null), "view1"))!);
+    expect(store().plans.p1).toMatchObject({ name: "Spring", readOnly: true, lastEditedBy: "a friend" });
+    await createPlanSync(client(STRANGER)).load(STRANGER);
+    expect(store().plans.p1).toMatchObject({ name: "Spring", readOnly: true });
+    expect(store().pendingSyncIds).toEqual([]);
+    store().switchPlan("p1");
+    expect(store().activeId).not.toBe("p1");
+  });
+
+  it("your own plan added while signed out becomes yours again after signing in", async () => {
+    store().addSharedPlan((await getSharedPlan(client(null), "view1"))!);
+    await createPlanSync(client(OWNER)).load(OWNER);
+    expect(store().plans.p1).toMatchObject({ ownerId: OWNER, shareViewToken: "view1", shareCollabToken: "edit1" });
+    expect(store().plans.p1.readOnly).toBeUndefined();
   });
 
   it.each(people.slice(2))("adding a plan to Compare again brings its latest version: %s", async (_, me) => {

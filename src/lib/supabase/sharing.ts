@@ -6,7 +6,7 @@ import { placementsWithActivityIds } from "@/lib/calc/activities";
 
 export interface PlanRow {
   id: string;
-  user_id: string;
+  user_id: string | null; // empty when a link is opened signed out
   name: string;
   data: Omit<
     Plan,
@@ -41,7 +41,7 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
     // list position -- convert them, or a remote copy winning a merge would
     // bring the old shape back.
     placements: placementsWithActivityIds(row.data.placements),
-    ownerId: row.user_id,
+    ownerId: row.user_id ?? undefined,
     shareViewToken: row.share_view_token,
     shareCollabToken: row.share_collab_token,
     collaboratorIds: row.collaborator_ids ?? [],
