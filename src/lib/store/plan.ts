@@ -325,30 +325,6 @@ function isBlank(p: Plan): boolean {
 
 type PlanRefs = Pick<PlanStoreState, "plans" | "activeId" | "compareIds" | "pendingSyncIds">;
 
-/** Moves a never-saved plan to a new id in every place that refers to it. */
-function withRenamedPlan(s: PlanRefs, id: string, newId: string): PlanRefs {
-  const p = s.plans[id];
-  if (!p || p.ownerId) return s;
-  const plans = { ...s.plans, [newId]: { ...p, id: newId } };
-  delete plans[id];
-  const swap = (x: string) => (x === id ? newId : x);
-  return {
-    plans,
-    activeId: swap(s.activeId),
-    compareIds: s.compareIds.map(swap),
-    pendingSyncIds: s.pendingSyncIds.map(swap),
-  };
-}
-
-const sharingFields = (p: Plan): Partial<Plan> => ({
-  ownerId: p.ownerId,
-  shareViewToken: p.shareViewToken,
-  shareCollabToken: p.shareCollabToken,
-  collaboratorIds: p.collaboratorIds,
-  lastEditedBy: p.lastEditedBy,
-  lastEditedAt: p.lastEditedAt,
-});
-
 /** Turns the copy left from a friend's plan into the student's own, never-saved
  * plan under a new id. */
 function withOwnCopy(s: PlanRefs, id: string, name: string): PlanRefs {
@@ -376,6 +352,30 @@ function withoutEndedCopy(s: PlanRefs, back: Plan): PlanRefs {
   delete plans[p.id];
   return { ...s, plans };
 }
+
+/** Moves a never-saved plan to a new id in every place that refers to it. */
+function withRenamedPlan(s: PlanRefs, id: string, newId: string): PlanRefs {
+  const p = s.plans[id];
+  if (!p || p.ownerId) return s;
+  const plans = { ...s.plans, [newId]: { ...p, id: newId } };
+  delete plans[id];
+  const swap = (x: string) => (x === id ? newId : x);
+  return {
+    plans,
+    activeId: swap(s.activeId),
+    compareIds: s.compareIds.map(swap),
+    pendingSyncIds: s.pendingSyncIds.map(swap),
+  };
+}
+
+const sharingFields = (p: Plan): Partial<Plan> => ({
+  ownerId: p.ownerId,
+  shareViewToken: p.shareViewToken,
+  shareCollabToken: p.shareCollabToken,
+  collaboratorIds: p.collaboratorIds,
+  lastEditedBy: p.lastEditedBy,
+  lastEditedAt: p.lastEditedAt,
+});
 
 /** Merges server copies into local plans, newest edit wins -- but only between
  * two copies of the SAME plan. A never-saved local plan that merely has the

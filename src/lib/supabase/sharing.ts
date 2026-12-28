@@ -19,9 +19,6 @@ export interface PlanRow {
   last_edited_at: string | null;
 }
 
-/** What a last editor is called when there's no name to show. */
-const NO_NAME = "a friend";
-
 export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
   // Phase 25: drop the old automatic St. Patrick's window from a synced copy
   // too, or a remote version winning the merge would bring it back.
@@ -59,6 +56,9 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
 async function rowToPlanWithNames(supabase: SupabaseClient, row: PlanRow): Promise<Plan> {
   return rowToPlan(row, await fetchVisibleNames(supabase, [row.last_edited_by]));
 }
+
+/** What a last editor is called when there's no name to show. */
+const NO_NAME = "a friend";
 
 /** The part of a plan stored in its row's `data`. Used for both creating and
  * updating, so a new Plan field can't be saved by one and dropped by the other. */
