@@ -963,3 +963,11 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 **Known limits**: on a browser two accounts already shared before this shipped, an unsaved plan can't be traced to its owner if both have saved plans there; it goes to whoever signs in. Two devices with never-saved copies, where the empty one reconnects first, leave an extra empty plan. Plans in cleared browsers can't be recovered.
 
 **After release** (read-only): count `user_settings` rows with no `plans` row. It was 5, and drops only as those students reopen the site in the same browser. Don't create plans for them.
+
+## Trip photos from Wikimedia Commons (branch `trip-photos`)
+
+**Decision (Dec 27, 2026)**: trips Unsplash hadn't covered get a photo from Wikimedia Commons, because it needs no key. Allowed licenses: CC0, public domain, CC BY, CC BY-SA. Never NC or ND. All 212 trips now have a photo: 155 from Unsplash, 57 from Commons.
+
+- Two data files, one lookup. `src/data/tripPhotos.ts` is Unsplash only (written by `fetch-photos.mjs`); `src/data/commonsPhotos.json` is Commons only (written by the import script). The app reads both through `getTripPhoto()` in `src/lib/tripPhotos.ts`. A trip is in one file, never both; `fetch-photos.mjs` skips trips in the Commons file.
+- To add photos: `node scripts/import-commons-photos.mjs <folder>` (`--check` to only check). The folder holds `<trip id>.jpg` files, 800 px wide, plus `credits.json`. Any problem means nothing is added, and it never replaces a photo.
+- `PhotoCredit.tsx` shows the credit. For CC BY and CC BY-SA, keep the author, the license link and "(resized)": those licenses ask for credit, a link, and a note that the photo was changed.

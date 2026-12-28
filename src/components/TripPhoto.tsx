@@ -1,10 +1,10 @@
 import Image from "next/image";
-import { TRIP_PHOTOS } from "@/data/tripPhotos";
+import { getTripPhoto } from "@/lib/tripPhotos";
 import ImagePlaceholder from "./ImagePlaceholder";
 
-/** Renders a trip's fetched Unsplash photo (see scripts/fetch-photos.mjs and
- * src/data/tripPhotos.ts), or a tasteful placeholder with the trip name if
- * none was fetched -- never a broken image. */
+/** Renders a trip's photo (Unsplash or Wikimedia Commons, see
+ * src/lib/tripPhotos.ts), or a tasteful placeholder with the trip name if it
+ * has none -- never a broken image. */
 export default function TripPhoto({
   tripId,
   name,
@@ -22,7 +22,7 @@ export default function TripPhoto({
   sizes?: string;
   priority?: boolean;
 }) {
-  const photo = TRIP_PHOTOS[tripId];
+  const photo = getTripPhoto(tripId);
 
   if (!photo) {
     return <ImagePlaceholder ratio={ratio} className={className} label={name} />;
@@ -35,7 +35,8 @@ export default function TripPhoto({
         alt={`${name}, ${country}`}
         fill
         sizes={sizes ?? "(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 320px"}
-        className="object-cover"
+        // York Minster's spires reach the top of the photo, so crop from the bottom.
+        className={`object-cover ${tripId === "york" ? "object-top" : ""}`}
         priority={priority}
       />
     </div>

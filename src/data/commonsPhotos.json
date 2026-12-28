@@ -1,0 +1,458 @@
+{
+  "andorra": {
+    "file": "/trips/andorra.jpg",
+    "photographer": "Luis Miguel Bugallo Sánchez (Lmbuga)",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Lmbuga",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ordino._Andorra_24.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "annecy": {
+    "file": "/trips/annecy.jpg",
+    "photographer": "Zairon",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Zairon",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Annecy_Palais_de_l%27%C3%8Ele_03.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "belfast": {
+    "file": "/trips/belfast.jpg",
+    "photographer": "Ajay Suresh",
+    "photographerUrl": "https://www.flickr.com/people/83136374@N05",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Giant%27s_Causeway_-_Sunset_(49528250601).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "bled": {
+    "file": "/trips/bled.jpg",
+    "photographer": "Константинъ Буркут",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:%D0%9A%D0%BE%D0%BD%D1%81%D1%82%D0%B0%D0%BD%D1%82%D0%B8%D0%BD%D1%8A",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Blejsko_jezero._Oktobra.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "brighton": {
+    "file": "/trips/brighton.jpg",
+    "photographer": "Fenliokao",
+    "photographerUrl": null,
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:The_Royal_Pavilion_Brighton_UK.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "cadiz": {
+    "file": "/trips/cadiz.jpg",
+    "photographer": "Holger Uwe Schmitt",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Holger_Uwe_Schmitt",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:30.12.2021_-_C%C3%A1diz_im_Morgenlicht._06.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "cambridge": {
+    "file": "/trips/cambridge.jpg",
+    "photographer": "xorge",
+    "photographerUrl": "https://www.flickr.com/people/68469607@N00",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Cambridge_2013-07_(12645312343).jpg",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0"
+  },
+  "cardiff": {
+    "file": "/trips/cardiff.jpg",
+    "photographer": "Simon Burchell",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Simon_Burchell",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Cardiff_Castle,_October_2017_73.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "corfu": {
+    "file": "/trips/corfu.jpg",
+    "photographer": "Martin Falbisoner",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Martin_Falbisoner",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:The_Old_Fortress_and_the_Old_Town_of_Corfu_-_September_2017.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "delft": {
+    "file": "/trips/delft.jpg",
+    "photographer": "Michielverbeek",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Michielverbeek",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Delft,_de_Oostpoort_RM11968_foto11_2016-03-13_10.32.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "essaouira": {
+    "file": "/trips/essaouira.jpg",
+    "photographer": "Christinagrabelusshaikh",
+    "photographerUrl": null,
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Essaouira_Ramparts_-_February_2026.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "evora": {
+    "file": "/trips/evora.jpg",
+    "photographer": "Tibor Kovacs",
+    "photographerUrl": "https://www.flickr.com/people/67642540@N05",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:StrollingThroughEvora_MG_8470_(15026605349).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "grindelwald": {
+    "file": "/trips/grindelwald.jpg",
+    "photographer": "Sonja und Jens from Germany",
+    "photographerUrl": "https://www.flickr.com/people/124918242@N04",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Magisches_Berner_Oberland_(48693469967).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "hvar": {
+    "file": "/trips/hvar.jpg",
+    "photographer": "Falk2",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Falk2",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:J32_715_Loggia,_Trg_Svjetog_Stjepana.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "hydra": {
+    "file": "/trips/hydra.jpg",
+    "photographer": "C messier",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:C_messier",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:%CE%8E%CE%B4%CF%81%CE%B1_8459.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "ibiza": {
+    "file": "/trips/ibiza.jpg",
+    "photographer": "Hans Põldoja",
+    "photographerUrl": "https://www.flickr.com/people/83641890@N00",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ibiza_(21476323424).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "interlaken": {
+    "file": "/trips/interlaken.jpg",
+    "photographer": "Deralpinbergsteiger",
+    "photographerUrl": null,
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Harder_Kulm_at_sunrise.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "ios": {
+    "file": "/trips/ios.jpg",
+    "photographer": "C messier",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:C_messier",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:%CE%A7%CF%8E%CF%81%CE%B1_%CE%8A%CE%BF%CF%85_6475.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "kaunas": {
+    "file": "/trips/kaunas.jpg",
+    "photographer": "Diliff",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Diliff",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Vytautas_the_Great_Bridge_from_hill,_Kaunas,_Lithuania_-_Diliff.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "kefalonia": {
+    "file": "/trips/kefalonia.jpg",
+    "photographer": "Antti Simonen",
+    "photographerUrl": "https://www.flickr.com/people/26202966@N06",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Myrtos_-_Flickr_-_Antti_Simonen.jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "klaipeda": {
+    "file": "/trips/klaipeda.jpg",
+    "photographer": "Alexey Komarov",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Alexkom000",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Curonian_Spit_2019-08-21-7.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "kosice": {
+    "file": "/trips/kosice.jpg",
+    "photographer": "Maros M r a z (Maros)",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Maros",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Main_Street,_Ko%C5%A1ice,_Slovakia_1.jpg",
+    "license": "CC BY 2.5",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.5"
+  },
+  "krakow": {
+    "file": "/trips/krakow.jpg",
+    "photographer": "Ввласенко",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:%D0%92%D0%B2%D0%BB%D0%B0%D1%81%D0%B5%D0%BD%D0%BA%D0%BE",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Carriages_at_Rynek_G%C5%82%C3%B3wny._Krakow,_Poland.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "lakegarda": {
+    "file": "/trips/lakegarda.jpg",
+    "photographer": "Hans Hagenaars",
+    "photographerUrl": "https://web.archive.org/web/20161013050152/http://www.panoramio.com/user/127263?with_photo_id=13199237",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Malcesine_-_panoramio_-_Hans_Hagenaars_(1).jpg",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0"
+  },
+  "lofoten": {
+    "file": "/trips/lofoten.jpg",
+    "photographer": "Ximonic (Simo Räsänen)",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Ximonic",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Houses_of_Reine_by_Gravdalsbukta,_Moskenes,_Nordland,_Norway,_2022_June.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "madeira": {
+    "file": "/trips/madeira.jpg",
+    "photographer": "Jan Helebrant",
+    "photographerUrl": "https://www.flickr.com/people/96541566@N06",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:2012-10-24_15-07-08_Pentax_JH_(49279591756).jpg",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0"
+  },
+  "malmo": {
+    "file": "/trips/malmo.jpg",
+    "photographer": "Susanne Nilsson",
+    "photographerUrl": "https://www.flickr.com/people/55856449@N04",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:%C3%96resundsbron_at_Sunset_(28870029083).jpg",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0"
+  },
+  "menorca": {
+    "file": "/trips/menorca.jpg",
+    "photographer": "Ben Salter from Wales",
+    "photographerUrl": "https://www.flickr.com/people/45767493@N00",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Cala_Mitjana_(37151034940).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "meteora": {
+    "file": "/trips/meteora.jpg",
+    "photographer": "Fotis Petrakogiannis",
+    "photographerUrl": null,
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:%CE%91%CE%BD%CE%B1%CF%84%CE%BF%CE%BB%CE%AE_%CF%83%CF%84%CE%B7_%CE%9C%CE%BF%CE%BD%CE%AE_%CE%92%CE%B1%CF%81%CE%BB%CE%B1%CE%AC%CE%BC.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "milos": {
+    "file": "/trips/milos.jpg",
+    "photographer": "dronepicr",
+    "photographerUrl": "https://www.flickr.com/people/132646954@N02",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Aerial_view_of_Sarakiniko_Beach_surrounded_by_volcanic_rocks_on_Milos,_Greece.jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "monaco": {
+    "file": "/trips/monaco.jpg",
+    "photographer": "Diego Delso",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Poco_a_poco",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Vista_de_M%C3%B3naco,_2016-06-23,_DD_15.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "mykonos": {
+    "file": "/trips/mykonos.jpg",
+    "photographer": "dronepicr",
+    "photographerUrl": "https://www.flickr.com/people/132646954@N02",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:A_view_of_the_windmills_in_Little_Venice_in_Mykonos,_Greece_as_seen_from_the_south_-_50661525643.jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "nafplio": {
+    "file": "/trips/nafplio.jpg",
+    "photographer": "Jeanhousen",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Jeanhousen",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:20090728_nafplio22.jpg",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0"
+  },
+  "orvieto": {
+    "file": "/trips/orvieto.jpg",
+    "photographer": "Davide Papalini",
+    "photographerUrl": null,
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Orvieto-panorama.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "pamukkale": {
+    "file": "/trips/pamukkale.jpg",
+    "photographer": "Antoine Taveneaux",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Antoinetav",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Pamukkale_53.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "pisa": {
+    "file": "/trips/pisa.jpg",
+    "photographer": "PaestumPaestum",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:PaestumPaestum",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Piazza_dei_Miracoli_(Pisa)_2023.1.jpg",
+    "license": "CC BY 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0"
+  },
+  "plovdiv": {
+    "file": "/trips/plovdiv.jpg",
+    "photographer": "Plamen Agov • studiolemontree.com",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:MrPanyGoff",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Roman_Theatre_Plovdiv.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "potsdam": {
+    "file": "/trips/potsdam.jpg",
+    "photographer": "H. Zell",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Llez",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Schloss_Sanssouci_Potsdam_-_Weinbergterrasse_01.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "pula": {
+    "file": "/trips/pula.jpg",
+    "photographer": "Berthold Werner",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Berthold_Werner",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Croatia_Pula_Amphitheatre_2014-10-11_11-04-27.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "ravenna": {
+    "file": "/trips/ravenna.jpg",
+    "photographer": "bradhostetler",
+    "photographerUrl": "https://www.flickr.com/people/37979777@N08",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ravenna,_San_Vitale_-_12520112544.jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "ronda": {
+    "file": "/trips/ronda.jpg",
+    "photographer": "Tim Adams",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Tim_Adams",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Puente_Nuevo_and_homes_in_Ronda_Spain_in_2019.jpg",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0"
+  },
+  "santorini": {
+    "file": "/trips/santorini.jpg",
+    "photographer": "Harvey Barrison",
+    "photographerUrl": "https://flickr.com/people/10299779@N03",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Santorini_07_02_09_0808.jpg",
+    "license": "CC BY-SA 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/2.0"
+  },
+  "segovia": {
+    "file": "/trips/segovia.jpg",
+    "photographer": "Marina López Benito",
+    "photographerUrl": null,
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Alcazar_de_Segovia_junio_de_2025.jpg",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+  },
+  "sibiu": {
+    "file": "/trips/sibiu.jpg",
+    "photographer": "XeresNelro",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:XeresNelro",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Sibiu,_May_2018_554_View_From_Tower.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "skopje": {
+    "file": "/trips/skopje.jpg",
+    "photographer": "kallerna",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Kallerna",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Matka_Canyon_Skopje_3.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "stavanger": {
+    "file": "/trips/stavanger.jpg",
+    "photographer": "Svein-Magne Tunli",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Smtunli",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Preikestolen_Pulpit_Rock_Lysefjord_Norway.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "stmoritz": {
+    "file": "/trips/stmoritz.jpg",
+    "photographer": "JoachimKohler-HB",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:JoachimKohler-HB",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Blick_%C3%BCber_den_Sankt_Moritzersee_auf_Sankt_Moritz.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "tartu": {
+    "file": "/trips/tartu.jpg",
+    "photographer": "Ivar Leidus",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Iifar",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Tartu_Raekoda_2012.jpg",
+    "license": "CC BY-SA 3.0 ee",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0/ee/deed.en"
+  },
+  "telc": {
+    "file": "/trips/telc.jpg",
+    "photographer": "Scotch Mist",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Scotch_Mist",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Telc_17.JPG",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "tirana": {
+    "file": "/trips/tirana.jpg",
+    "photographer": "Pudelek",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Pudelek",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Tirana_-_Skanderbeg_Square_(Sheshi_Sk%C3%ABnderbej)_-_by_Pudelek.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "toledo": {
+    "file": "/trips/toledo.jpg",
+    "photographer": "Rafa Esteve",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Rafesmar",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Alcazar_Toledo_Mirador_Valle.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "turku": {
+    "file": "/trips/turku.jpg",
+    "photographer": "August Dominus",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:August_Dominus",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:TURKU_24.5.2025.jpg",
+    "license": "CC0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/deed.en"
+  },
+  "velikotarnovo": {
+    "file": "/trips/velikotarnovo.jpg",
+    "photographer": "Plamen Agov",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:MrPanyGoff",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Veliko_Tarnovo_-_Varosha_quarter.jpg",
+    "license": "CC BY-SA 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/3.0"
+  },
+  "york": {
+    "file": "/trips/york.jpg",
+    "photographer": "Benjamin Smith",
+    "photographerUrl": "https://commons.wikimedia.org/wiki/User:Benjism89",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:York_-_Minster_viewed_from_the_city_walls_-_1.jpg",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0"
+  },
+  "zadar": {
+    "file": "/trips/zadar.jpg",
+    "photographer": "dronepicr",
+    "photographerUrl": "https://www.flickr.com/people/132646954@N02",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Roman_Forum_in_Zadar,_Croatia_(48607823862).jpg",
+    "license": "CC BY 2.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/2.0"
+  },
+  "zagreb": {
+    "file": "/trips/zagreb.jpg",
+    "photographer": "Nikolai Karaneschev",
+    "photographerUrl": "https://web.archive.org/web/20161101012913/http://www.panoramio.com/user/3794713?with_photo_id=124219427",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Zagreb_2015_Crkva_sv._Marka_(Church_of_St._Mark)_-_panoramio.jpg",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0"
+  },
+  "zakopane": {
+    "file": "/trips/zakopane.jpg",
+    "photographer": "Dariusz Zięcik",
+    "photographerUrl": "https://web.archive.org/web/20161028080401/http://www.panoramio.com/user/8212672?with_photo_id=104498921",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Gmina_Bukowina_Tatrza%C5%84ska,_Poland_-_panoramio.jpg",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0"
+  }
+}
