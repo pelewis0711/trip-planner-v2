@@ -13,7 +13,7 @@ import { fmtMonthDay, type CustomBreak, type SemesterConfig } from "@/lib/calc/s
 import { migrateAct } from "@/lib/calc/activities";
 
 export function downloadPlanJson(plan: Plan) {
-  // the file is the plan itself: whose it is and who's on it stay in the account
+  // the file is the plan itself
   const contents: Plan = {
     ...plan,
     ownerId: undefined,
@@ -21,6 +21,7 @@ export function downloadPlanJson(plan: Plan) {
     shareViewToken: undefined,
     shareCollabToken: undefined,
     collaboratorIds: undefined,
+    sharingEnded: undefined,
     lastEditedBy: undefined,
     lastEditedAt: undefined,
   };

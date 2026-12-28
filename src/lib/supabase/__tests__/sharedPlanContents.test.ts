@@ -81,6 +81,20 @@ beforeEach(async () => {
 const filled = (row: Record<string, unknown>) =>
   Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null && !(Array.isArray(v) && !v.length)));
 
+const showCory = `
+  insert into public_profiles(id,username,display_name,adult_confirmed_at) values('${COLLAB}','collab1','Cory Collab',now());
+  insert into social_settings(id,discoverable) values('${COLLAB}',true);`;
+
+/** The page shows the editor's name when it may, and "a friend" when not. */
+async function editorOnThePage() {
+  const shown = async (me: string | null) => (await getSharedPlan(client(me), "view1"))?.lastEditedBy;
+  for (const me of [STRANGER, OWNER, null]) expect(await shown(me)).toBe("a friend");
+  expect(await shown(COLLAB)).toBe("You");
+  await admin(showCory);
+  for (const me of [STRANGER, OWNER]) expect(await shown(me)).toBe("Cory Collab");
+  expect(await shown(null)).toBe("a friend");
+}
+
 const people: [string, string | null][] = [
   ["owner", OWNER],
   ["collaborator", COLLAB],
@@ -107,17 +121,25 @@ describe("opening a link", () => {
     expect(reply.collaborator_ids).toEqual([]);
   });
 
-  it("names the last editor when it's the owner or someone the viewer may see", async () => {
+  it("says who edited last by id only for the owner and the viewer", async () => {
     const editor = async (me: string | null) => (await as(me, "select last_edited_by from get_shared_plan('view1')"))[0].last_edited_by;
-    await admin(`
-      insert into public_profiles(id,username,display_name,adult_confirmed_at) values('${COLLAB}','collab1','Cory Collab',now());
-      insert into social_settings(id,discoverable) values('${COLLAB}',true);`);
-    expect(await editor(STRANGER)).toBe(COLLAB);
-    expect(await editor(null)).toBeNull();
-    await admin(`update social_settings set discoverable=false`);
+    await admin(showCory);
     expect(await editor(STRANGER)).toBeNull();
+    expect(await editor(OWNER)).toBeNull();
+    expect(await editor(COLLAB)).toBe(COLLAB);
     await admin(`update plans set last_edited_by=user_id where id='p1'`);
     for (const [, me] of people) expect(await editor(me)).toBe(me && OWNER);
+  });
+
+  it("looks up the last editor's name under the profile privacy rule", async () => {
+    const name = async (me: string | null, link = "view1") => (await as(me, `select get_shared_plan_editor_name('${link}') as v`))[0].v;
+    expect(await name(STRANGER)).toBeNull();
+    await admin(showCory);
+    for (const link of ["view1", "edit1"]) expect(await name(STRANGER, link)).toBe("Cory Collab");
+    expect(await name(STRANGER, "nope")).toBeNull();
+    await expect(name(null)).rejects.toThrow(/permission denied/);
+    await admin("update social_settings set discoverable=false");
+    expect(await name(STRANGER)).toBeNull();
   });
 
   it.each(people)("an unknown or empty link finds nothing: %s", async (_, me) => {
@@ -129,6 +151,8 @@ describe("opening a link", () => {
     for (const [, me] of people) expect(await as(me, "select id from get_shared_plan('view1')")).toEqual([{ id: "p1" }]);
   });
 });
+
+it("shows who edited last", editorOnThePage);
 
 describe("joining, Compare and the owner's own links", () => {
   it("a view link opens the plan; the edit link joins it", async () => {
@@ -226,9 +250,11 @@ describe("joining, Compare and the owner's own links", () => {
 describe("before the migration has been run", () => {
   beforeAll(async () => {
     const [earlier] = readFileSync("supabase/migrations/0002_sharing.sql", "utf8").match(/create or replace function public\.get_shared_plan[\s\S]*?\$\$;/)!;
-    await admin(`drop function is_edit_link(text); ${earlier}`);
+    await admin(`drop function is_edit_link(text); drop function get_shared_plan_editor_name(text); ${earlier}`);
   });
   afterAll(async () => void (await admin(readFileSync(MIGRATION, "utf8"))));
+
+  it("shows who edited last", editorOnThePage);
 
   it.each(people)("links open, join and go to Compare: %s", async (_, me) => {
     const c = client(me);
@@ -258,7 +284,7 @@ describe("a plan loaded from the account", () => {
     ({ id: "p1", user_id: OWNER, name: "Spring", data: { ...JSON.parse(DATA), ...data }, share_view_token: null,
       share_collab_token: null, collaborator_ids: [], last_edited_by: null, last_edited_at: null }) as unknown as PlanRow;
 
-  it("takes its id, name and access from the row, not from its contents", () => {
+  it("keeps its own id and name", () => {
     const p = rowToPlan(row({ id: "p2", name: "Other", readOnly: true, ownerId: STRANGER }), new Map());
     expect(p).toMatchObject({ id: "p1", name: "Spring", ownerId: OWNER, home: "Prague" });
     expect(p.readOnly).toBeUndefined();
@@ -289,7 +315,7 @@ describe("plan files", () => {
     }
   }
 
-  it("hold the plan and nothing about the account or who it's shared with", async () => {
+  it("hold the plan", async () => {
     const text = await exported(plan(links));
     expectJustThePlan(text);
     expect(text).not.toContain(OWNER);

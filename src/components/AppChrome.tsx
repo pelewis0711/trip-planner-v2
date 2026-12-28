@@ -9,6 +9,7 @@ import MobileTabBar from "@/components/MobileTabBar";
 import BrandIcon from "@/components/BrandIcon";
 import { useAuthStore } from "@/lib/store/auth";
 import { isPublicPath } from "@/lib/auth/gate";
+import SharingEnded from "@/components/SharingEnded";
 
 // Which chrome a page gets above its content.
 //
@@ -35,6 +36,7 @@ export default function AppChrome() {
   return (
     <>
       <Header />
+      <SharingEnded />
       <MobileTabBar />
       <InstallPrompt />
       <MergeNotices />
