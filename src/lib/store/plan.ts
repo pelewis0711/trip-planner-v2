@@ -70,7 +70,10 @@ export interface Plan {
   shareViewToken?: string | null;
   shareCollabToken?: string | null;
   collaboratorIds?: string[];
-  lastEditedBy?: string | null; // a name to show, never an email
+  // set once a friend's plan is no longer shared with this student: the
+  // `updated` of the last edit their friend also has (0 if some never got there)
+  sharingEnded?: number;
+  lastEditedBy?: string | null; // a name to show
   lastEditedAt?: number | null;
 }
 
@@ -232,6 +235,10 @@ interface PlanStoreState {
   // last-write-wins merge of a few server rows into local plans (joining a
   // friend's plan); returns ids of local plans that still need saving
   mergeRemote: (remotePlans: Plan[]) => string[];
+  // a friend's plan is no longer shared: stop saving it, keep what's here
+  endSharing: (id: string) => void;
+  // the student keeps that copy, as a separate plan of their own
+  keepEndedPlan: (id: string) => void;
   // shallow-merge arbitrary fields into any plan by id (sharing/sync metadata)
   // -- does NOT bump `updated`, so patching sync metadata never re-triggers a sync
   patchPlan: (id: string, patch: Partial<Plan>) => void;
@@ -342,12 +349,41 @@ const sharingFields = (p: Plan): Partial<Plan> => ({
   lastEditedAt: p.lastEditedAt,
 });
 
+/** Turns the copy left from a friend's plan into the student's own, never-saved
+ * plan under a new id. */
+function withOwnCopy(s: PlanRefs, id: string, name: string): PlanRefs {
+  const own: Plan = {
+    ...s.plans[id],
+    name,
+    ownerId: undefined,
+    sharingEnded: undefined,
+    lastEditedBy: undefined,
+    lastEditedAt: undefined,
+  };
+  return withRenamedPlan({ ...s, plans: { ...s.plans, [id]: own } }, id, uid());
+}
+
+/** A plan that had stopped being shared is back: the server's copy takes its
+ * place, and changes that never got there are kept beside it. */
+function withoutEndedCopy(s: PlanRefs, back: Plan): PlanRefs {
+  const p = s.plans[back.id];
+  if (p?.sharingEnded === undefined) return s;
+  if (p.updated !== p.sharingEnded || p.updated > back.updated) {
+    const kept = withOwnCopy(s, p.id, `${p.name} (my copy)`);
+    return { ...kept, activeId: s.activeId, compareIds: s.compareIds };
+  }
+  const plans = { ...s.plans };
+  delete plans[p.id];
+  return { ...s, plans };
+}
+
 /** Merges server copies into local plans, newest edit wins -- but only between
  * two copies of the SAME plan. A never-saved local plan that merely has the
  * same id as an incoming one is moved to a new id, so both survive. */
 function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], userId: string | null): S {
   let refs: PlanRefs = state;
   for (const rp of remotePlans) {
+    refs = withoutEndedCopy(refs, rp);
     const local = refs.plans[rp.id];
     let next = rp;
     if (local && !local.readOnly) {
@@ -365,7 +401,7 @@ function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], user
   return { ...state, ...refs };
 }
 
-/** A friend's plan as kept for Compare: the plan, without its sharing setup. */
+/** A friend's plan as kept for Compare. */
 const compareCopy = (p: Plan): Plan => ({
   ...p,
   readOnly: true,
@@ -779,6 +815,7 @@ export const usePlanStore = create<PlanStoreState>()(
               shareViewToken: undefined,
               shareCollabToken: undefined,
               collaboratorIds: undefined,
+              sharingEnded: undefined,
               lastEditedBy: undefined,
               lastEditedAt: undefined,
             },
@@ -798,7 +835,8 @@ export const usePlanStore = create<PlanStoreState>()(
         set((state) => {
           const next = { ...state.plans };
           delete next[id];
-          const remaining = Object.keys(next);
+          // a view-only plan can't be the open one
+          const remaining = Object.keys(next).filter((x) => !next[x].readOnly);
           let activeId = state.activeId;
           if (activeId === id) {
             if (remaining.length) {
@@ -905,6 +943,29 @@ export const usePlanStore = create<PlanStoreState>()(
         }));
         return plansToSave(get()).map((p) => p.id);
       },
+
+      endSharing: (id) =>
+        set((state) => {
+          const p = state.plans[id];
+          if (!p) return state;
+          const unsaved = state.pendingSyncIds.includes(id) || (state.savedUpdated[id] ?? p.updated) !== p.updated;
+          return {
+            plans: {
+              ...state.plans,
+              [id]: {
+                ...p,
+                sharingEnded: unsaved ? 0 : p.updated,
+                shareViewToken: undefined,
+                shareCollabToken: undefined,
+                collaboratorIds: undefined,
+              },
+            },
+            pendingSyncIds: state.pendingSyncIds.filter((x) => x !== id),
+          };
+        }),
+
+      keepEndedPlan: (id) =>
+        set((state) => (state.plans[id]?.sharingEnded === undefined ? state : withOwnCopy(state, id, state.plans[id].name))),
 
       renamePlanId: (id) => {
         const p = get().plans[id];
@@ -1043,11 +1104,9 @@ export const usePlanStore = create<PlanStoreState>()(
       // list position to permanent activity ids. Also runs after the older
       // steps, so it covers every starting version.
       //
-      // version 4 -> 5: lastEditedBy holds a name to show; an address saved
-      // there by an earlier version is dropped, in every account's copy.
+      // version 4 -> 5: lastEditedBy holds a name to show.
       //
-      // version 5 -> 6: plans kept for Compare hold no sharing setup, in every
-      // account's copy. Plans the student can edit are untouched.
+      // version 5 -> 6: plans kept for Compare are stored one way (compareCopy).
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
     }
   )

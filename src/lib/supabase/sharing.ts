@@ -10,7 +10,7 @@ export interface PlanRow {
   name: string;
   data: Omit<
     Plan,
-    "id" | "name" | "ownerId" | "readOnly" | "shareViewToken" | "shareCollabToken" | "collaboratorIds" | "lastEditedBy" | "lastEditedAt"
+    "id" | "name" | "ownerId" | "readOnly" | "sharingEnded" | "shareViewToken" | "shareCollabToken" | "collaboratorIds" | "lastEditedBy" | "lastEditedAt"
   >;
   share_view_token: string | null;
   share_collab_token: string | null;
@@ -18,6 +18,9 @@ export interface PlanRow {
   last_edited_by: string | null;
   last_edited_at: string | null;
 }
+
+/** What a last editor is called when there's no name to show. */
+const NO_NAME = "a friend";
 
 export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
   // Phase 25: drop the old automatic St. Patrick's window from a synced copy
@@ -28,6 +31,7 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
     id: row.id,
     name: row.name,
     readOnly: undefined,
+    sharingEnded: undefined,
     // Backfill for a row synced before `slots`/`deletedAutoSlots` were part
     // of the sync payload (see planToInsertRow/AuthSync's savePlanData call)
     // -- without this, a plan round-tripped through a legacy row comes back
@@ -46,7 +50,7 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
     shareCollabToken: row.share_collab_token,
     collaboratorIds: row.collaborator_ids ?? [],
     // edited, but by someone this viewer has no name for: "a friend"
-    lastEditedBy: row.last_edited_at ? (names.get(row.last_edited_by ?? "") ?? "a friend") : null,
+    lastEditedBy: row.last_edited_at ? (names.get(row.last_edited_by ?? "") ?? NO_NAME) : null,
     lastEditedAt: row.last_edited_at ? new Date(row.last_edited_at).getTime() : null,
   });
 }
@@ -113,11 +117,16 @@ export const enableCollabShare = (supabase: SupabaseClient, planId: string) =>
 export const disableCollabShare = (supabase: SupabaseClient, planId: string) =>
   callPlanRpc(supabase, "disable_collab_share", { p_id: planId });
 
-export const getSharedPlan = (supabase: SupabaseClient, token: string) =>
-  callPlanRpc(supabase, "get_shared_plan", { p_token: token });
+export async function getSharedPlan(supabase: SupabaseClient, token: string): Promise<Plan | null> {
+  const plan = await callPlanRpc(supabase, "get_shared_plan", { p_token: token });
+  // signed in, and the plan came without a name for its last editor: ask by link
+  if (!plan?.ownerId || plan.lastEditedBy !== NO_NAME) return plan;
+  const { data } = await supabase.rpc("get_shared_plan_editor_name", { p_token: token });
+  return typeof data === "string" && data ? { ...plan, lastEditedBy: data } : plan;
+}
 
-/** Whether a link lets people join the plan it opened. Until
- * 20261228070000_shared_plan_contents.sql has been run, the plan itself says. */
+/** Whether to offer "Edit together" for a link. Works before and after
+ * 20261228070000_shared_plan_contents.sql has been run. */
 export async function isEditLink(supabase: SupabaseClient, token: string, plan: Plan): Promise<boolean> {
   const { data, error } = await supabase.rpc("is_edit_link", { p_token: token });
   return error ? plan.shareCollabToken === token : data === true;
