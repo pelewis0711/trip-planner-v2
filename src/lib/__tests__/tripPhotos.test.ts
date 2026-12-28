@@ -51,6 +51,18 @@ describe("the photos in the app", () => {
     for (const [id, p] of Object.entries(COMMONS_PHOTOS)) expect(creditProblems(id, p), id).toEqual([]);
   });
 
+  // The exact wording each photo's Commons page asks for.
+  it.each([
+    ["velikotarnovo", "© Plamen Agov • studiolemontree"],
+    ["stavanger", "Svein-Magne Tunli - tunliweb.no"],
+  ])("credits %s in the photographer's own words", (id, name) => {
+    const html = renderToStaticMarkup(createElement(PhotoCredit, { photo: getTripPhoto(id)! }));
+    const { photographerUrl } = COMMONS_PHOTOS[id];
+    expect(html).toContain(`<a href="${photographerUrl}" target="_blank" rel="noopener noreferrer" class="link">${name}</a>`);
+    expect(html).toContain('href="https://creativecommons.org/licenses/by-sa/3.0"');
+    expect(html).toContain(" (resized)</p>");
+  });
+
   it("finds nothing for a trip without a photo", () => {
     expect(getTripPhoto("not-a-trip")).toBeUndefined();
   });
