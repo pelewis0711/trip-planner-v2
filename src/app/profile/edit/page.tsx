@@ -30,7 +30,16 @@ import {
   type PublicProfileRow,
 } from "@/lib/social/profile";
 import { PERSONAL_INTERESTS, TRAVEL_INTERESTS } from "@/data/interests";
-import { clearProfileDraft, keepProfileChange, reloadDraft, withProfileChanges } from "@/lib/social/profileDraft";
+import {
+  applyChanges,
+  changeFields,
+  clearProfileDraft,
+  conflictingFields,
+  dropChange,
+  keepDraft,
+  readDraft,
+  type Changes,
+} from "@/lib/social/profileDraft";
 import { AvatarError, resizeAvatar } from "@/lib/social/avatar";
 import Avatar from "@/components/social/Avatar";
 import Chip from "@/components/ui/Chip";
@@ -45,6 +54,13 @@ import { Segmented, cardClass, inputClass, labelClass } from "@/components/socia
 /** What's typed: the profile, plus a language not yet added. */
 type FormValues = ProfileDraft & { new_language: string };
 
+/** The newest saved profile we know of, and what's been changed on this form. */
+interface FormState {
+  existing: PublicProfileRow | null;
+  saved: FormValues;
+  changes: Changes;
+}
+
 type Availability = "idle" | "checking" | "available" | "taken" | "unknown";
 
 const loadingMessage = <div className="mx-auto max-w-xl px-4 py-16 text-center text-sm text-muted">Loading…</div>;
@@ -57,9 +73,11 @@ export default function EditProfilePage() {
 
 function EditProfileForm({ user }: { user: User }) {
   const router = useRouter();
-  // `loaded` is what the form started from, `draft` what's on screen.
-  const [form, setForm] = useState<{ existing: PublicProfileRow | null; loaded: FormValues; draft: FormValues } | null>(null);
-  const { existing = null, loaded, draft } = form ?? {};
+  const [form, setForm] = useState<FormState | null>(null);
+  const existing = form?.existing ?? null;
+  const draft = form && applyChanges(form.saved, form.changes);
+  // Conflicts the student has been pointed to; Save goes ahead only past these.
+  const [seen, setSeen] = useState<string[]>([]);
   const [adult, setAdult] = useState(false);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -67,6 +85,8 @@ function EditProfileForm({ user }: { user: User }) {
   const [availability, setAvailability] = useState<Availability>("idle");
   const [photo, setPhoto] = useState<{ blob: Blob; url: string } | null>(null);
   const [removePhoto, setRemovePhoto] = useState(false);
+  // The saved photo when a new one was picked, or it was removed, here.
+  const [photoFrom, setPhotoFrom] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -92,13 +112,14 @@ function EditProfileForm({ user }: { user: User }) {
             abroad_start: settings?.default_semester?.start ?? "",
             abroad_end: settings?.default_semester?.end ?? "",
           };
-      const loaded: FormValues = { ...profile, new_language: "" };
+      const saved: FormValues = { ...profile, new_language: "" };
+      const kept = readDraft(user.id);
       setForm((open) => {
-        if (!open) return { existing: row, loaded, draft: withProfileChanges(user.id, loaded) };
+        if (!open) return { existing: row, saved, changes: kept };
         // No row now means the load failed (or there's still no profile):
         // never swap a loaded form for a blank one.
         if (!row && (open.existing || !settings)) return open;
-        return { existing: row, loaded, draft: reloadDraft(user.id, open, loaded) };
+        return { ...open, existing: row, saved };
       });
     })();
     return () => {
@@ -126,14 +147,17 @@ function EditProfileForm({ user }: { user: User }) {
   // Free the preview's blob: URL when it's replaced or the page closes.
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
 
-  if (!draft || !loaded) return loadingMessage;
+  if (!form || !draft) return loadingMessage;
 
   const isNew = !existing;
   const lockDays = existing ? daysUntilUsernameChange(existing.username_changed_at) : 0;
   const usernameLocked = lockDays > 0;
+  const setChanges = (changes: Changes) => {
+    setForm((open) => open && { ...open, changes });
+    keepDraft(user.id, changes);
+  };
   const change = (values: Partial<FormValues>) => {
-    setForm((open) => open && { ...open, draft: { ...open.draft, ...values } });
-    for (const k of Object.keys(values) as (keyof FormValues)[]) keepProfileChange(user.id, k, loaded[k], values[k]);
+    setChanges(changeFields(form.saved, form.changes, values));
   };
   const set = <K extends keyof ProfileDraft>(k: K, v: ProfileDraft[K]) => {
     change({ [k]: v });
@@ -141,6 +165,21 @@ function EditProfileForm({ user }: { user: User }) {
   };
   const toggleIn = (k: "travel_interests" | "personal_interests", slug: string) =>
     set(k, draft[k].includes(slug) ? draft[k].filter((s) => s !== slug) : [...draft[k], slug]);
+
+  const photoChanged = !!photo || removePhoto;
+  /** What was also saved elsewhere since it was changed here, each with the
+   * version saved there, so a newer one counts as not seen yet. */
+  const conflictsIn = ({ existing: row, saved, changes }: FormState) =>
+    !row
+      ? []
+      : [
+          ...(photoChanged && photoFrom !== row.avatar_path ? [{ field: "photo", id: `photo ${row.avatar_path}` }] : []),
+          ...conflictingFields(saved, changes).map((field) => ({
+            field: field as string,
+            id: `${field} ${JSON.stringify([saved[field], field === "gender" && saved.gender_custom])}`,
+          })),
+        ];
+  const conflicts = conflictsIn(form).map((c) => c.field);
 
   async function pickPhoto(file: File | undefined) {
     if (!file) return;
@@ -150,21 +189,35 @@ function EditProfileForm({ user }: { user: User }) {
       if (photo) URL.revokeObjectURL(photo.url);
       setPhoto({ blob, url: URL.createObjectURL(blob) });
       setRemovePhoto(false);
+      if (!photoChanged) setPhotoFrom(existing?.avatar_path ?? null);
     } catch (e) {
       setPhotoError(e instanceof AvatarError ? e.message : "Couldn't use that photo.");
     }
   }
 
-  async function save() {
-    if (!draft || !loaded) return;
-    const found = validateDraft(draft, { isNew, adultConfirmed: adult });
-    if (availability === "taken" && !found.username) found.username = "That username is taken.";
+  /** Whether this can be saved as it is. If not, says why on screen. */
+  function readyToSave(state: FormState): boolean {
+    const values = applyChanges(state.saved, state.changes);
+    const found = validateDraft(values, { isNew: !state.existing, adultConfirmed: adult });
+    if (availability === "taken" && !found.username && values.username !== state.saved.username) found.username = "That username is taken.";
     setErrors(found);
-    setSaveError(null);
     if (Object.values(found).some(Boolean)) {
       setSaveError("Fix the highlighted fields first.");
-      return;
+      return false;
     }
+    const ids = conflictsIn(state).map((c) => c.id);
+    if (ids.every((id) => seen.includes(id))) return true;
+    setSeen(ids);
+    setSaveError("Some details were also changed on another device. Check the marked fields, then save again.");
+    // The button may be far from the marked field.
+    setTimeout(() => document.querySelector("[data-conflict]")?.scrollIntoView?.({ block: "center" }));
+    return false;
+  }
+
+  async function save() {
+    if (!form) return;
+    setSaveError(null);
+    if (!readyToSave(form)) return;
 
     setSaving(true);
     const supabase = createClient();
@@ -179,20 +232,73 @@ function EditProfileForm({ user }: { user: User }) {
     } else if (removePhoto) {
       avatarPath = null;
     }
-
-    const result = await saveOwnProfile(supabase, user.id, draft, { savedDraft: existing ? loaded : null, avatarPath });
-    setSaving(false);
-    if (!result.ok) {
+    const stop = async (message?: string) => {
+      setSaving(false);
+      if (message) setSaveError(message);
       if (avatarPath) await removeAvatarFile(supabase, avatarPath);
-      setSaveError(profileSaveErrorMessage(result.error));
-      return;
+    };
+
+    let state = form;
+    // Each retry means it was saved elsewhere in the meantime: combine with
+    // that version, and stop if the student needs to look at something.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { existing: row, saved, changes } = state;
+      const result = await saveOwnProfile(supabase, user.id, applyChanges(saved, changes), {
+        savedAt: row?.updated_at ?? null,
+        avatarPath,
+      });
+      if (result.ok) {
+        // Stays "Saving…" until the next page opens, so nothing typed now is lost.
+        clearProfileDraft();
+        // Old photo file is no longer referenced: clean it up.
+        const oldPath = row?.avatar_path;
+        if (oldPath && avatarPath !== undefined && avatarPath !== oldPath) await removeAvatarFile(supabase, oldPath);
+        router.push(`/u/${result.row.username}`);
+        return;
+      }
+      // Creating fails this way when the profile now exists, too.
+      const mayBeStale = result.stale || (!row && result.error.code === "23505");
+      const fresh = mayBeStale ? await fetchOwnProfile(supabase, user.id) : null;
+      if (!fresh) return stop(profileSaveErrorMessage(result.error));
+      state = { existing: fresh, saved: { ...rowToDraft(fresh), new_language: "" }, changes };
+      setForm(state);
+      if (!readyToSave(state)) return stop();
     }
-    clearProfileDraft();
-    // Old photo file is no longer referenced: clean it up.
-    const oldPath = existing?.avatar_path;
-    if (oldPath && avatarPath !== undefined && avatarPath !== oldPath) await removeAvatarFile(supabase, oldPath);
-    router.push(`/u/${result.row.username}`);
+    await stop("Your profile keeps changing on another device. Try again.");
   }
+
+  /** Under a field that was also changed elsewhere. What's typed here stays. */
+  const note = (field: keyof FormValues | "photo", label?: string) => {
+    if (!conflicts.includes(field)) return null;
+    const there = field === "photo" ? "" : savedText(field, form.saved);
+    return (
+      <div data-conflict role="status" className="flex flex-col items-start gap-1.5 rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs text-ink">
+        <p className="wrap-anywhere">
+          {label && <b>{label}: </b>}
+          {field === "photo"
+            ? "Your photo was also changed on another device."
+            : there
+              ? `Changed on another device to “${there}”.`
+              : "Removed on another device."}
+          {/* Not for a username they can't change again yet. */}
+          {!(field === "username" && usernameLocked) && " Saving keeps what you have here."}
+        </p>
+        <button
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={() => {
+            if (field === "photo") {
+              setPhoto(null);
+              setRemovePhoto(false);
+            } else setChanges(dropChange(form.changes, field));
+            setSaveError(null);
+          }}
+        >
+          Use the saved version
+        </button>
+      </div>
+    );
+  };
 
   const err = (k: keyof DraftErrors) =>
     errors[k] ? (
@@ -204,7 +310,7 @@ function EditProfileForm({ user }: { user: User }) {
   const shownAvatarPath = removePhoto ? null : existing?.avatar_path;
 
   return (
-    <div className="mx-auto w-full max-w-xl px-4 pt-4 pb-10">
+    <div className="mx-auto w-full max-w-xl px-4 pt-4 pb-10" inert={saving}>
       <div className="flex items-center justify-between gap-3 py-2">
         <Link href={existing ? `/u/${existing.username}` : "/"} onClick={clearProfileDraft} className="flex h-11 items-center px-1 text-sm font-semibold text-muted">
           Cancel
@@ -229,6 +335,7 @@ function EditProfileForm({ user }: { user: User }) {
                   if (photo) URL.revokeObjectURL(photo.url);
                   setPhoto(null);
                   setRemovePhoto(true);
+                  if (!photoChanged) setPhotoFrom(existing?.avatar_path ?? null);
                 }}
                 className="btn btn-ghost btn-sm"
               >
@@ -248,6 +355,7 @@ function EditProfileForm({ user }: { user: User }) {
             }}
           />
           {photo && <p className="text-xs text-muted">Your new photo isn&apos;t kept until you save.</p>}
+          {note("photo")}
           {photoError && <p className="text-xs font-semibold text-danger">{photoError}</p>}
         </section>
 
@@ -277,6 +385,7 @@ function EditProfileForm({ user }: { user: User }) {
             </div>
             <input id="f-name" className={inputClass} value={draft.display_name} maxLength={LIMITS.displayName} autoComplete="name" onChange={(e) => set("display_name", e.target.value)} />
             {err("display_name")}
+            {note("display_name")}
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
@@ -307,6 +416,7 @@ function EditProfileForm({ user }: { user: User }) {
             ) : (
               <UsernameStatus draft={draft} existing={existing} availability={availability} />
             )}
+            {note("username")}
           </div>
           <fieldset className="flex flex-col gap-2">
             <legend className={`${labelClass} mb-2`}>Gender</legend>
@@ -321,23 +431,26 @@ function EditProfileForm({ user }: { user: User }) {
               <input aria-label="Describe your gender" className={inputClass} placeholder="In your own words" maxLength={LIMITS.genderCustom} value={draft.gender_custom} onChange={(e) => set("gender_custom", e.target.value)} />
             )}
             {err("gender_custom")}
+            {note("gender")}
           </fieldset>
         </section>
 
         <section className={`${cardClass} flex flex-col gap-3.5`}>
           <h2 className="text-base font-semibold">Study abroad</h2>
-          <TextField id="f-city" label="Host city" value={draft.host_city} max={LIMITS.shortText} onChange={(v) => set("host_city", v)} error={err("host_city")} />
-          <TextField id="f-host" label="Host university" value={draft.host_university} max={LIMITS.longText} placeholder="Where you're studying abroad" onChange={(v) => set("host_university", v)} error={err("host_university")} />
-          <TextField id="f-prog" label="Program or provider" value={draft.program} max={LIMITS.longText} placeholder="e.g. CEA, CIEE, direct exchange" onChange={(v) => set("program", v)} error={err("program")} />
+          <TextField id="f-city" label="Host city" value={draft.host_city} max={LIMITS.shortText} onChange={(v) => set("host_city", v)} error={<>{err("host_city")}{note("host_city")}</>} />
+          <TextField id="f-host" label="Host university" value={draft.host_university} max={LIMITS.longText} placeholder="Where you're studying abroad" onChange={(v) => set("host_university", v)} error={<>{err("host_university")}{note("host_university")}</>} />
+          <TextField id="f-prog" label="Program or provider" value={draft.program} max={LIMITS.longText} placeholder="e.g. CEA, CIEE, direct exchange" onChange={(v) => set("program", v)} error={<>{err("program")}{note("program")}</>} />
           <div className="grid grid-cols-2 gap-2.5">
-            <TextField id="f-home" label="Home university" value={draft.home_university} max={LIMITS.longText} onChange={(v) => set("home_university", v)} error={err("home_university")} />
-            <TextField id="f-grad" label="Graduation year" value={draft.grad_year} max={4} inputMode="numeric" onChange={(v) => set("grad_year", v.replace(/\D/g, ""))} error={err("grad_year")} />
+            <TextField id="f-home" label="Home university" value={draft.home_university} max={LIMITS.longText} onChange={(v) => set("home_university", v)} error={<>{err("home_university")}{note("home_university")}</>} />
+            <TextField id="f-grad" label="Graduation year" value={draft.grad_year} max={4} inputMode="numeric" onChange={(v) => set("grad_year", v.replace(/\D/g, ""))} error={<>{err("grad_year")}{note("grad_year")}</>} />
           </div>
           <div className="grid grid-cols-2 gap-2.5">
             <DateField id="f-start" label="Abroad from" value={draft.abroad_start} onChange={(v) => set("abroad_start", v)} />
             <DateField id="f-end" label="Until" value={draft.abroad_end} onChange={(v) => set("abroad_end", v)} />
           </div>
           {err("abroad_end")}
+          {note("abroad_start", "Abroad from")}
+          {note("abroad_end", "Until")}
 
           <div className="flex flex-col gap-2">
             <span className={labelClass}>Languages</span>
@@ -372,6 +485,7 @@ function EditProfileForm({ user }: { user: User }) {
           <fieldset>
             <legend className={`${labelClass} mb-2`}>Budget level</legend>
             <Segmented label="Budget level" options={BUDGET_LEVELS} value={draft.budget_level} onChange={(v) => set("budget_level", draft.budget_level === v ? null : v)} />
+            {note("budget_level")}
           </fieldset>
         </section>
 
@@ -390,6 +504,7 @@ function EditProfileForm({ user }: { user: User }) {
             onChange={(e) => set("bio", e.target.value)}
           />
           {err("bio")}
+          {note("bio")}
 
           <div className="flex flex-col gap-2 pt-1">
             <span className={labelClass}>Your own details</span>
@@ -411,6 +526,7 @@ function EditProfileForm({ user }: { user: User }) {
               </button>
             )}
             {err("custom_details")}
+            {note("custom_details")}
           </div>
         </section>
 
@@ -438,6 +554,15 @@ function EditProfileForm({ user }: { user: User }) {
       </div>
     </div>
   );
+}
+
+/** A saved value in words, "" when blank. */
+function savedText(field: keyof FormValues, saved: FormValues): string {
+  if (field === "username") return `@${saved.username}`;
+  if (field === "gender") return saved.gender_custom || (GENDERS.find((g) => g.value === saved.gender)?.label ?? "");
+  if (field === "budget_level") return BUDGET_LEVELS.find((b) => b.value === saved.budget_level)?.label ?? "";
+  if (field === "custom_details") return saved.custom_details.map((c) => `${c.label}: ${c.value}`).join(", ");
+  return String(saved[field] ?? "");
 }
 
 function UsernameStatus({ draft, existing, availability }: { draft: ProfileDraft; existing: PublicProfileRow | null; availability: Availability }) {

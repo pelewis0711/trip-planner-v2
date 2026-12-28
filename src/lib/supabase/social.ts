@@ -22,45 +22,33 @@ export async function fetchOwnProfile(supabase: SupabaseClient, userId: string):
   return data as PublicProfileRow | null;
 }
 
-export type SaveResult = { ok: true; row: PublicProfileRow } | { ok: false; error: { code?: string; message?: string } };
-
-/** The database checks these against each other, so they're written together. */
-const PAIRS = [["gender", "gender_custom"], ["abroad_start", "abroad_end"]];
+export type SaveResult = { ok: true; row: PublicProfileRow } | { ok: false; stale?: boolean; error: { code?: string; message?: string } };
 
 /** Create (with the 18+ confirmation) or update the caller's own profile.
- * `savedDraft` is the profile the form started from, or null to create one. An
- * update writes only what differs from it, so it can't undo other changes saved
- * elsewhere in the meantime.
- * The database stamps the confirmation time and enforces every rule. */
+ * `savedAt` is the `updated_at` of the profile the form is based on, or null to
+ * create one. If it was saved elsewhere since, nothing is written and the
+ * result is `stale`. The database stamps both times and enforces every rule. */
 export async function saveOwnProfile(
   supabase: SupabaseClient,
   userId: string,
   draft: ProfileDraft,
-  opts: { savedDraft: ProfileDraft | null; avatarPath?: string | null }
+  opts: { savedAt: string | null; avatarPath?: string | null }
 ): Promise<SaveResult> {
-  const before: Record<string, unknown> | null = opts.savedDraft && draftToColumns(opts.savedDraft);
-  const all: Record<string, unknown> = draftToColumns(draft);
-  const differs = (k: string) => !before || JSON.stringify(all[k]) !== JSON.stringify(before[k]);
   const cols = {
-    ...Object.fromEntries(
-      Object.entries(all).filter(([k]) => (PAIRS.find((pair) => pair.includes(k)) ?? [k]).some(differs))
-    ),
+    ...draftToColumns(draft),
     ...(opts.avatarPath !== undefined ? { avatar_path: opts.avatarPath } : {}),
   };
   const table = supabase.from("public_profiles");
-  const query = !before
-    ? table
-        .insert({ id: userId, ...cols, adult_confirmed_at: new Date().toISOString() })
-        .select("*")
-        .single()
-    : Object.keys(cols).length
-      ? table.update(cols).eq("id", userId).select("*").single()
-      : table.select("*").eq("id", userId).single();
+  const query =
+    opts.savedAt === null
+      ? table.insert({ id: userId, ...cols, adult_confirmed_at: new Date().toISOString() }).select("*").single()
+      : table.update(cols).eq("id", userId).eq("updated_at", opts.savedAt).select("*").maybeSingle();
   const { data, error } = await query;
-  if (error || !data) {
+  if (error) {
     console.error("Failed to save public profile", error);
-    return { ok: false, error: { code: error?.code, message: error?.message } };
+    return { ok: false, error: { code: error.code, message: error.message } };
   }
+  if (!data) return { ok: false, stale: true, error: {} };
   return { ok: true, row: data as PublicProfileRow };
 }
 

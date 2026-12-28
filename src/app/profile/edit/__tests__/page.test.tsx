@@ -12,7 +12,6 @@ import EditProfilePage from "../page";
 const mocks = vi.hoisted(() => ({
   fetchOwnProfile: vi.fn(),
   saveOwnProfile: vi.fn(),
-  update: vi.fn(),
   authEvent: null as null | ((event: string, session: unknown) => void),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
@@ -30,14 +29,6 @@ vi.mock("@/lib/supabase/client", () => ({
       },
       signOut: async () => {},
     },
-    // What the real saveOwnProfile() sends.
-    from: () => ({
-      update: (columns: object) => {
-        mocks.update(columns);
-        return { eq: () => ({ select: () => ({ single: async () => ({ data: saved(columns), error: null }) }) }) };
-      },
-      select: () => ({ eq: () => ({ single: async () => ({ data: saved(), error: null }) }) }),
-    }),
   }),
 }));
 vi.mock("@/lib/supabase/settings", () => ({ fetchUserSettings: async () => null }));
@@ -156,7 +147,7 @@ describe("typing on the profile form", () => {
     expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain("Private to a");
   });
 
-  it("doesn't cover up something saved since on another device", async () => {
+  it("comes back next to what was saved since on another device", async () => {
     mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "Old", program: "CIEE" }));
     await open();
     await type("#f-bio", "Typed here");
@@ -164,7 +155,8 @@ describe("typing on the profile form", () => {
     await leave();
     mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "Saved on phone", program: "CIEE", host_city: "Prague" }));
     await open();
-    expect(field("#f-bio").value).toBe("Saved on phone");
+    expect(field("#f-bio").value).toBe("Typed here");
+    expect(container.textContent).toContain("Changed on another device to “Saved on phone”.");
     expect(field("#f-city").value).toBe("Prague");
     expect(field("#f-prog").value).toBe("CEA");
   });
@@ -250,30 +242,11 @@ describe("a form left open while you switch to another tab or device", () => {
     await open();
     await type("#f-bio", "New bio");
     await leaveAndReturn(); // the load fails
-    expect(field("#f-bio").value).toBe("");
+    expect(field("#f-bio").value).toBe("New bio");
     mocks.fetchOwnProfile.mockResolvedValue(saved({ bio: "Old" }));
     await returnToTab();
     expect(field("#f-bio").value).toBe("New bio");
-  });
-
-  it("saves only what was changed here, even if the tab never noticed the other save", async () => {
-    const real = await vi.importActual<typeof import("@/lib/supabase/social")>("@/lib/supabase/social");
-    mocks.saveOwnProfile.mockImplementation(real.saveOwnProfile);
-    mocks.fetchOwnProfile.mockImplementation(async () => saved({ bio: "Deleted on phone since", gender: "self_describe", gender_custom: "x" }));
-    await open();
-    await type("#f-prog", "CEA");
-    await click("Save changes");
-    expect(mocks.update.mock.calls).toEqual([[{ program: "CEA" }]]);
-    // These two are checked together by the database, so they go together.
-    await leaveAndReturn();
-    await type("[aria-label='Describe your gender']", "y");
-    await click("Save changes");
-    expect(mocks.update).toHaveBeenLastCalledWith({ gender: "self_describe", gender_custom: "y" });
-    // Nothing changed: nothing is written, and Save still works.
-    await leaveAndReturn();
-    await click("Save changes");
-    expect(mocks.update).toHaveBeenCalledTimes(2);
-    expect(container.textContent).not.toContain("Couldn't");
+    expect(container.querySelector("[data-conflict]")).toBeNull();
   });
 });
 
