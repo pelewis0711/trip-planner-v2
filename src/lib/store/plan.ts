@@ -21,6 +21,7 @@ import {
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import { LEGACY_SLOTS, type Slot, type SlotKind } from "@/data/slots";
 import { sanitizePlacements } from "@/lib/planIO";
+import { nextEditTime } from "@/lib/readPlanData";
 import { mergeServerCopy, planContent, sameContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
 import { migrateAct, placementsWithActivityIds } from "@/lib/calc/activities";
 
@@ -442,9 +443,8 @@ const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
 const mayEdit = (p: Plan, userId: string | null) =>
   !p.ownerId || p.ownerId === userId || !!(userId && p.collaboratorIds?.includes(userId));
 
-/** `updated` for a new edit: always later than the one before, or an edit in
- * the same millisecond as a save would look saved. */
-const editTime = (p: Plan) => Math.max(Date.now(), p.updated + 1);
+/** `updated` for a new edit of this plan. */
+const editTime = (p: Plan) => nextEditTime(p.updated);
 
 /** A plan opened signed out doesn't say whose it is. It can be kept for Compare,
  * but never stands in for a plan in the account: it would be saved as a new one. */
@@ -1001,7 +1001,9 @@ export const usePlanStore = create<PlanStoreState>()(
           const news = skipped
             .map(({ id, name }) => ({
               planId: id,
-              text: `"${name}" couldn't be read, so it isn't being updated on this device. Nothing in it was changed or deleted.`,
+              text: s.plans[id]
+                ? `"${name}" in your account couldn't be read, so changes you make here aren't saved to it. Nothing in it was changed or deleted. To keep working on the copy you see here, open Plans and choose Duplicate: the duplicate is saved as usual.`
+                : `"${name}" couldn't be read, so it isn't shown on this device. Nothing in it was changed or deleted.`,
               unreadable: true as const,
             }))
             .filter((x) => !s.mergeNotices.some((m) => sameJson(m, x)));

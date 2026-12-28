@@ -3,9 +3,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { PGlite } from "@electric-sql/pglite";
 import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
 import { migratePersistedPlans, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
-import { DEFAULT_SEMESTER } from "@/lib/calc/semester";
+import { DEFAULT_SEMESTER, generateSlots } from "@/lib/calc/semester";
+import { semesterIsValid } from "@/components/SemesterDatesForm";
 import { mergePlanContent, planContent, type PlanContent } from "@/lib/planMerge";
-import { downloadPlanJson } from "@/lib/planIO";
+import { downloadPlanJson, parsePlanFile } from "@/lib/planIO";
+import { fromInput } from "@/lib/calc/currency";
 import { readPlanData } from "@/lib/readPlanData";
 import { q, syncClient } from "./syncClient";
 
@@ -467,6 +469,11 @@ describe("a plan whose saved data isn't what it should be", () => {
     ["an empty weekend", (p) => withW1(p, null)],
     ["no breaks", (p) => ({ ...p, semester: { ...p.semester, breaks: undefined } })],
     ["nothing at all", () => ({})],
+    // odd, but nothing that can't be understood
+    ["an endless semester", (p) => ({ ...p, slots: undefined, semester: { start: "2027-01-01", end: "9999-01-01", breaks: [] } })],
+    ["dates that don't exist", (p) => ({ ...p, semester: { start: "1", end: "2", breaks: [{ id: "x", start: "soon" }] }, slots: [...p.slots!, { id: "custom_z", label: "z", s: [0, -2], e: [13, 99] }] })],
+    ["settings of the wrong kind", (p) => ({ ...p, home: 5, bag: {}, budget: "lots", defaultTravelers: "x", useLivePrices: 3, created: "x", updated: [] })],
+    ["numbers out of range", (p) => ({ ...stop(p, { nights: 1e300, l: 99, fd: -4 }), defaultTravelers: 1e300 })],
   ])("still syncs with %s", async (_, change) => {
     await b.at(() => (store().newPlan("Own"), store().switchPlan(ID), store().updateStop("w1", 0, { nights: 3 })));
     await put(change(await saved()));
@@ -481,7 +488,6 @@ describe("a plan whose saved data isn't what it should be", () => {
     ["a weekend without dates", (p) => ({ ...p, slots: [...p.slots!, { id: "custom_z", label: "z" }] })],
     ["trips that aren't a list", (p) => withW1(p, { stops: "vienna" })],
     ["foods that aren't a list", (p) => stop(p, { sig: 5 })],
-    ["an endless semester", (p) => ({ ...p, slots: undefined, semester: { start: "2027-01-01", end: "9999-01-01", breaks: [] } })],
     ["a list instead of a plan", () => []],
   ])("with %s, is left alone while everything else syncs", async (_, change) => {
     await b.at(() => (store().newPlan("Own"), store().switchPlan(ID), store().updateStop("w1", 0, { nights: 3 })));
@@ -689,6 +695,188 @@ describe("a friend's plan that stops being shared", () => {
     expect([unreadable(b), mine(b).map((p) => trips(p, "w1"))]).toEqual([1, [["vienna"]]]);
     await b.open();
     expect(mine(b)).toHaveLength(1);
+  });
+});
+
+describe("unusual dates and times", () => {
+  const active = (x: Browser) => x.state().plans[x.state().activeId];
+  const rows = async (user = A) => {
+    await db.exec("reset role");
+    return (await db.query<{ name: string; data: Plan }>(`select name,data from plans where user_id='${user}' order by id`)).rows;
+  };
+
+  it.each([
+    ["2037-05-24", "a saved plan", false],
+    ["2037-05-24", "a first plan", true],
+    ["2030-05-24", "a saved plan", false],
+    ["20270-05-24", "a saved plan", false],
+    ["20270-05-24", "a first plan", true],
+  ])("the last day typed as %s and then corrected: %s", async (end, _, first) => {
+    const wrong = { ...DEFAULT_SEMESTER, end };
+    expect(semesterIsValid(wrong)).toBe(true);
+    const x = first ? browser(C) : a;
+    const user = first ? C : A;
+    if (first) await x.at(async () => (await x.sync.load(C), store().setOnboardingDefaults("Prague", wrong, true, "USD"), await x.sync.save()));
+    else await x.editAndSave(() => store().regenerateSlotsFor(ID, wrong));
+    expect([x.state().pendingSyncIds, (await rows(user))[0].data.semester!.end]).toEqual([[], end]);
+    const other = browser(user);
+    await other.open();
+    expect(Object.values(other.state().plans).map((p) => p.semester?.end)).toEqual([end]);
+
+    await x.editAndSave(() => (store().regenerateSlotsFor(store().activeId, DEFAULT_SEMESTER), store().addStop("w5", "rome")));
+    const [row] = await rows(user);
+    expect([row.data.semester!.end, trips(row.data, "w5"), x.state().pendingSyncIds]).toEqual([DEFAULT_SEMESTER.end, ["rome"], []]);
+    for (const device of [other, browser(user)]) {
+      await device.open();
+      const p = Object.values(device.state().plans);
+      expect(p.map((y) => [y.semester!.end, trips(y, "w5"), y.slots!.length])).toEqual([[DEFAULT_SEMESTER.end, ["rome"], active(x).slots!.length]]);
+      expect([device.state().pendingSyncIds, notices(device)]).toEqual([[], []]);
+    }
+  });
+
+  it.each([["9e15", 9e15], ["1e300", 1e300], ["-1e300", -1e300], ["next year", Date.now() + 4e10], ["2099", Date.UTC(2099, 0)]])(
+    "a plan last edited at %s still saves every edit made after that",
+    async (_, updated) => {
+      await asUser(db, B, `select update_plan_data('${ID}','P',${q({ ...(await saved()), updated })}::jsonb)`);
+      await a.open();
+      for (const budget of [777, 778, 779]) {
+        await a.at(() => store().setBudget(budget));
+        expect(plansToSave(a.state()).map((p) => p.id)).toEqual([ID]);
+        await a.save();
+        expect((await saved()).budget).toBe(budget);
+        if (budget === 778) await a.open();
+      }
+      const other = browser(A);
+      await other.open();
+      expect([other.plan().budget, a.state().pendingSyncIds, notices(a)]).toEqual([779, [], []]);
+      // and keeping it as a separate plan works too
+      await db.exec(`reset role; update plans set collaborator_ids='{}', data = jsonb_set(data, '{updated}', '${updated}') where id='${ID}'`);
+      await b.at(() => usePlanStore.setState({ plans: { ...store().plans, [ID]: { ...plan(), updated } } }));
+      await b.open();
+      await b.editAndSave(() => store().keepEndedPlan(ID));
+      expect(await rows(B)).toHaveLength(1);
+      expect(b.state().pendingSyncIds).toEqual([]);
+      await b.editAndSave(() => store().setBudget(5));
+      expect((await rows(B))[0].data.budget).toBe(5);
+    }
+  );
+
+  it("a plan that can't be read can be duplicated, which leaves the account's copy alone", async () => {
+    await db.exec(`reset role; update plans set data = jsonb_set(data, '{slots}', '"x"'), last_edited_at = now() where id='${ID}'`);
+    await a.open();
+    expect(notices(a)).toEqual([expect.stringContaining("Duplicate")]);
+    await a.editAndSave(() => (store().switchPlan(store().duplicatePlan(ID)), store().setBudget(42)));
+    const all = await rows();
+    expect(all).toHaveLength(2);
+    expect(all.map((r) => [r.data.slots === ("x" as unknown), r.data.budget])).toEqual(expect.arrayContaining([[true, null], [false, 42]]));
+    // a device that never had it is told something else
+    const other = browser(A);
+    await other.open();
+    expect(notices(other)).toEqual([expect.not.stringContaining("Duplicate")]);
+  });
+
+  it("a mistyped year saved by an older version, with every weekend it made, can be corrected", async () => {
+    const semester = { ...DEFAULT_SEMESTER, end: "2047-05-24" };
+    const slots = Array.from({ length: 1060 }, (_, i) => {
+      const [s, e] = [6, 7].map((d) => new Date(2027, 0, 24 + d + 7 * i)).map((d) => [d.getMonth() + 1, d.getDate()] as [number, number]);
+      return { id: `w${i + 1}`, label: `Weekend ${i + 1}`, kind: "weekend", date: "", s, e };
+    });
+    const data = { ...(await saved()), semester, slots };
+    await asUser(db, A, `select update_plan_data('${ID}','P',${q(data)}::jsonb)`);
+    await b.open();
+    await a.open();
+    expect(a.plan().slots).toHaveLength(1060);
+    const started = performance.now();
+    await b.at(() => store().addStop("w3", "vienna")); // not saved yet
+    await a.editAndSave(() => store().regenerateSlotsFor(ID, DEFAULT_SEMESTER));
+    await b.save();
+    await a.open();
+    expect(performance.now() - started).toBeLessThan(3000);
+    for (const x of [a, b]) {
+      expect(x.plan().semester).toEqual(DEFAULT_SEMESTER);
+      expect(x.plan().slots!.length).toBeLessThan(40);
+      expect(Object.values(x.plan().placements).flatMap((p) => p.stops.map((s) => s.tripId))).toContain("vienna");
+      expect(x.state().pendingSyncIds).toEqual([]);
+    }
+  });
+
+  // Only the app's own actions, with the oddest values its screens let through.
+  it("whatever the app accepts is saved, can be corrected, and opens on another device", async () => {
+    let seed = 20261230;
+    const n = (max: number) => (seed = (seed * 48271) % 2147483647) % max;
+    const pick = <T,>(xs: T[]) => xs[n(xs.length)];
+    const words = ["", " ", "0", "__proto__", "Weekend 5", "Weekend 99999", "名前 🧳 é", "\"'\\ </b>", "x".repeat(5000), "null"];
+    const money = () => fromInput(pick(["", "0", "-5", "abc", "0.0000001", "1e308", "99999999999999999999", "12.345", "1e-320"]), pick(["USD", "EUR"]));
+    const dates = ["0002-01-24", "0202-12-31", "1999-02-28", "2027-01-24", "2027-05-24", "2028-02-29", "2037-05-24", "9999-12-31", "20270-05-24", "275759-01-01"];
+    const day = (): [number, number] => [1 + n(12), 1 + n(31)];
+    const clocks = [0, 5, Date.UTC(2027, 0), Date.UTC(2038, 0), Date.UTC(2099, 11), Date.UTC(2100, 0), Date.UTC(2500, 0), 8.6e15];
+    const semester = () => ({
+      start: pick(dates), end: pick(dates),
+      breaks: Array.from({ length: n(4) }, (_, i) => ({ id: `b${i}`, label: pick(words), start: pick(dates), end: pick(dates), kind: pick(["special", "break", "post"] as const) })),
+    });
+    const act = () => {
+      const s = store();
+      const p = s.plans[s.activeId];
+      const id = pick([...Object.keys(p.placements), ...p.slots!.map((x) => x.id), "w1"]);
+      const next = semester();
+      pick<() => unknown>([
+        () => semesterIsValid(next) && s.regenerateSlotsFor(p.id, next),
+        () => semesterIsValid(next) && s.regenerateSlotsFor(p.id, next),
+        () => s.addStop(id, pick(["rome", "paris", "vienna"])),
+        () => s.addStop(id, pick(["rome", "paris", "vienna"])),
+        () => s.updateStop(id, 0, { nights: n(15), l: n(4), fd: n(3) }),
+        () => s.toggleSig(id, 0, n(6)),
+        () => s.setActual(id, pick(["tr", "lo", "fo", "ac"]), money()),
+        () => s.setBudget(money()),
+        () => s.setTravelersFor(id, 1 + n(20)),
+        () => s.setDefaultTravelers(1 + n(20)),
+        () => s.renamePlan(p.id, pick(words)),
+        () => s.renameSlot(id, pick(words)),
+        () => s.updateSlotNote(id, pick(words)),
+        () => s.updateSlotDates(id, day(), day()),
+        () => s.addSlot(pick(words), day(), day(), "special"),
+        () => s.deleteSlot(id),
+        () => s.switchPlan(s.duplicatePlan(p.id)),
+        () => s.importPlans(parsePlanFile(JSON.stringify({ kind: "study-abroad-plan", version: 2, plan: { ...p, budget: pick([-1, 1e300, "5"]), home: pick(words) } }))),
+      ])();
+    };
+    const contents = (x: Browser) =>
+      Object.fromEntries(Object.values(x.state().plans).filter((p) => p.ownerId).map((p) => [p.id, copy({ ...planContent(p), deletedAutoSlots: p.deletedAutoSlots ?? [] })]));
+
+    const clock = vi.spyOn(Date, "now");
+    try {
+      for (let round = 0; round < 25; round++) {
+        for (let step = 0; step < 3; step++) {
+          clock.mockReturnValue(pick(clocks)); // this device's clock can be anything
+          await a.editAndSave(() => { for (let i = 0; i < 5; i++) act(); });
+          expect(a.state().pendingSyncIds, `round ${round}`).toEqual([]);
+        }
+        const here = contents(a);
+        await a.open();
+        expect(contents(a), `reload, round ${round}`).toEqual(here);
+        // corrected with a normal clock again
+        clock.mockReturnValue(Date.UTC(2027, 1, 1, 0, round));
+        await a.editAndSave(() => (store().regenerateSlotsFor(store().activeId, DEFAULT_SEMESTER), store().setBudget(round)));
+        const other = browser(A);
+        await other.open();
+        expect(contents(other), `second device, round ${round}`).toEqual(contents(a));
+        expect(active(a)).toMatchObject({ semester: DEFAULT_SEMESTER, budget: round });
+        for (const x of [a, other]) expect([x.state().pendingSyncIds, notices(x)]).toEqual([[], []]);
+        // a few plans are enough
+        await a.editAndSave(() => { for (const p of Object.values(store().plans).slice(3)) if (p.id !== store().activeId && p.id !== ID) { store().deletePlan(p.id); a.sync.queueDelete(p.id); } });
+      }
+    } finally {
+      clock.mockRestore();
+    }
+  }, 120000);
+
+  it("no semester takes long to lay out, however odd its dates", () => {
+    const started = performance.now();
+    for (const [start, end] of [["2027-01-24", "20270-05-24"], ["0002-01-24", "2027-05-24"], ["1", "2"], ["", ""], ["2027-01-24", "275760-12-31"], ["275760-12-30", "275760-12-31"]]) {
+      expect(generateSlots({ start, end, breaks: [{ id: "x", label: "x", start, end, kind: "break" }] }).length).toBeLessThan(400);
+      expect(generateSlots({ start, end, breaks: [] }).length).toBeLessThan(400);
+    }
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 });
 

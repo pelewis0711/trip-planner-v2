@@ -975,7 +975,7 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - A change on one side only is kept, removals included. Same thing changed on both sides: different trips in one weekend are both kept; for a single value (budget, nights, a note) the copy saved first stays. A weekend with a trip in it is never dropped.
 - An amount paid or a number of travelers belongs to the weekend's trips: entering one counts as changing the trip when someone else removes it.
 - A weekend that's kept comes off `deletedAutoSlots`, or saving the semester again would remove it. A weekend outside new semester dates stays if someone wrote or changed something on it.
-- **Saved plan data goes through `readPlanData`** (via `rowToPlan`): it fills in missing parts and throws on anything it can't read. An unreadable plan is skipped on its own, mentioned to the student, and never saved over; the other plans keep syncing. A new Plan field needs a line there if code relies on its shape.
+- **Saved plan data goes through `readPlanData`** (via `rowToPlan`): it fills in missing parts and makes impossible values possible. **Never refuse something a screen, an import or an older version could have saved**: a refused plan can't be saved over, so the student couldn't correct it (a mistyped year once did this). It throws only when the trips or weekends can't be understood. An unreadable plan is skipped on its own, mentioned to the student, and never saved over; the other plans keep syncing. A new Plan field needs a line there if code relies on its shape.
 - `planMergeFuzz.test.ts` makes random edits to every field on both sides and fails if one is lost without a message naming it. A new kind of edit goes in its list.
 - Anything not kept, or combined, goes in `mergeNotices`, shown by `MergeNotices.tsx` until dismissed. Never drop an edit without one.
 - Weekend ids (`w5`) are only a count, so when the semester differs weekends are matched by **date**, never by id.
@@ -983,7 +983,8 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 
 - An account plan always has an `ownerId`; `mergeRemote` and `mergeAccount` ignore anything without one (a plan opened signed out). `id`, `name`, `readOnly` and `ownerId` come from the row, never from a plan's contents.
 - A plan that's no longer shared (`sharingEnded`) is never merged, saved or remembered: `endSharing` drops its `knownCopies`, after using them to tell whether anything was unsaved. Unreadable and no longer shared are different things: one has a row, the other doesn't.
-- `updated` must go up with every edit (`editTime`), or an edit made during a save can look saved.
+- `updated` must change with every edit (`nextEditTime`), or the edit looks saved. It comes from a device's clock or a friend's plan, so anything stored or compared goes through `planTime`, which caps it.
+- `generateSlots` stops after 260 weeks, so no semester dates can freeze the page. The form accepts any year; keep both true.
 - `knownCopies` and `mergeNotices` hold plan contents only: never who edited, share codes, collaborator ids or addresses. When browser storage is full, `planStorage()` in `plan.ts` drops `knownCopies` first, and never throws: a throw there would stop the save to the account.
 
 **Known limit**: a tab still running the app from before this change overwrites as before, until it's reloaded.
