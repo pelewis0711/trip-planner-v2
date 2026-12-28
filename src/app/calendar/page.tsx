@@ -278,7 +278,8 @@ function NewSlotForm({
   const [label, setLabel] = useState("");
   const [start, setStart] = useState(min);
   const [end, setEnd] = useState(min);
-  const md = (v: string): [number, number] => [Number(v.slice(5, 7)), Number(v.slice(8, 10))];
+  // from the end: a mistyped year can be longer than four digits
+  const md = (v: string): [number, number] => [Number(v.slice(-5, -3)), Number(v.slice(-2))];
   return (
     <form
       className="space-y-2 rounded-card border border-border bg-surface p-3.5"

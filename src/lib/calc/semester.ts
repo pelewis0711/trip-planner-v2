@@ -95,6 +95,17 @@ function parseISO(s: string): Date {
   return new Date(y, m - 1, d);
 }
 
+/** Whether text is a date a date field can give. While a year is being typed, or
+ * mistyped, that includes years like 0202 and 20270. */
+export function isCalendarDate(v: unknown): v is string {
+  if (typeof v !== "string" || !/^\d{4,6}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(v)) return false;
+  return !Number.isNaN(parseISO(v).getTime());
+}
+
+/** Five years. Weekends are laid out one by one, so a mistyped year would
+ * otherwise make thousands and freeze the page. */
+const MAX_WEEKS = 260;
+
 function fmtRange(a: Date, b: Date): string {
   const left = `${MONTHS[a.getMonth()]} ${a.getDate()}`;
   const right = a.getMonth() === b.getMonth() ? `${b.getDate()}` : `${MONTHS[b.getMonth()]} ${b.getDate()}`;
@@ -122,6 +133,7 @@ function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
  * has its own used instead of a duplicate. Assumes the semester doesn't
  * cross a Dec 31 -> Jan 1 boundary (fine for a single study-abroad term). */
 export function generateSlots(config: SemesterConfig): Slot[] {
+  if (!isCalendarDate(config.start) || !isCalendarDate(config.end)) return [];
   const start = parseISO(config.start);
   const end = parseISO(config.end);
   const breaks = config.breaks.some((b) => b.kind === "post")
@@ -145,7 +157,7 @@ export function generateSlots(config: SemesterConfig): Slot[] {
   while (cursor.getDay() !== 6) cursor.setDate(cursor.getDate() + 1);
 
   let weekendNum = 1;
-  while (cursor <= end) {
+  for (let week = 0; week < MAX_WEEKS && cursor <= end; week++) {
     const sat = new Date(cursor);
     const sun = new Date(cursor);
     sun.setDate(sun.getDate() + 1);
@@ -168,6 +180,14 @@ export function generateSlots(config: SemesterConfig): Slot[] {
   }
 
   return dated.sort((a, b) => a.sortDate.getTime() - b.sortDate.getTime()).map((x) => x.slot);
+}
+
+/** For a semester too long to lay out in full: whether a weekend is one that an
+ * older version of the app, which had no limit, made past where `generated` stops. */
+export function isBeyond(slot: Slot, semester: SemesterConfig, generated: Slot[]): boolean {
+  const weeks = (parseISO(semester.end).getTime() - parseISO(semester.start).getTime()) / (7 * 86400000);
+  const n = /^Weekend (\d+)$/.exec(slot.label)?.[1];
+  return weeks > MAX_WEEKS && !!n && Number(n) > generated.filter((g) => g.kind === "weekend").length;
 }
 
 export function getSlotsForPlan(plan: Plan): Slot[] {

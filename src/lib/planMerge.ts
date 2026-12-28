@@ -9,7 +9,8 @@ import { TRIPS } from "@/data/trips";
 import type { Slot } from "@/data/slots";
 import { rangesOverlap, sameRange, slotRange } from "@/lib/calc/changeSemester";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
-import { generateSlots } from "@/lib/calc/semester";
+import { generateSlots, isBeyond } from "@/lib/calc/semester";
+import { planTime } from "@/lib/readPlanData";
 import type { Plan } from "@/lib/store/plan";
 
 /** Everything a student can change in a plan. This is what gets saved and
@@ -300,9 +301,12 @@ function mergeSlot(c: Copies<Slot>, mine: Slot, theirs: Slot, named: (s: Slot) =
 const isNumbered = (label: string) => /^Weekend \d+$/.test(label);
 const unnumbered = (s: Slot): Slot => (isNumbered(s.label) ? { ...s, label: "" } : s);
 
-/** Just what the semester's dates produce, nothing of the student's. */
-function isAsGenerated(slot: Slot, semester: PlanContent["semester"]): boolean {
-  return !!semester && !slot.note && generateSlots(semester).some((g) => dates(g) === dates(slot) && unnumbered(g).label === slot.label);
+/** Tells whether a weekend is just what the semester's dates produce, nothing of
+ * the student's. */
+function asGeneratedBy(semester: PlanContent["semester"]): (slot: Slot) => boolean {
+  const all = semester ? generateSlots(semester) : [];
+  const made = new Set(all.map((g) => `${dates(g)} ${unnumbered(g).label}`));
+  return (slot) => !!semester && !slot.note && (made.has(`${dates(slot)} ${unnumbered(slot).label}`) || isBeyond(slot, semester, all));
 }
 
 const byDate = (a: Slot, b: Slot) => a.s[0] - b.s[0] || a.s[1] - b.s[1];
@@ -331,7 +335,9 @@ export function mergePlanContent(
   const slotsById = each(c, (p) => new Map((p.slots ?? []).map((s) => [s.id, unnumbered(s)])));
   const slotIds = mergedKeys(each(slotsById, (m) => m.keys()));
   const [other, otherSemester] = calendar === theirs ? [c.mine, mine.semester] : [c.theirs, theirs.semester];
-  const find = (p: PlanContent | undefined, id: string) => p?.slots?.find((s) => s.id === id);
+  const byId = new Map([calendar, other].map((p) => [p, new Map(p?.slots?.map((s) => [s.id, s]))]));
+  const find = (p: PlanContent | undefined, id: string) => byId.get(p)?.get(id);
+  const isAsGenerated = asGeneratedBy(otherSemester);
   /** With its number back, as the calendar being kept counts it. */
   const named = (s: Slot): Slot =>
     s.label ? s : { ...s, label: [calendar, other].map((p) => find(p, s.id)?.label).find((l) => l && isNumbered(l)) ?? "Weekend" };
@@ -372,7 +378,7 @@ export function mergePlanContent(
     // something the other side entered without knowing the dates would change
     if (extra.has(id) && !hasTrip) {
       const x = calendar === theirs ? s.mine : s.theirs;
-      if (!x || sameContent(x, s.base) || isAsGenerated(x, otherSemester)) continue;
+      if (!x || sameContent(x, s.base) || isAsGenerated(named(x))) continue;
       keep(x);
       notify(`${slotName(either)} isn't in the new semester dates, but something was changed on it, so it was kept.`);
       continue;
@@ -389,8 +395,9 @@ export function mergePlanContent(
       notify(`${slotName(either)} was taken off the calendar in one place but has a trip from another, so it was kept.`);
     }
   }
+  const kept = new Set(slots.map((s) => s.id));
   const inOrder = [theirs, mine].some((p) => {
-    const order = (p.slots ?? []).map((s) => s.id).filter((id) => slots.some((s) => s.id === id));
+    const order = (p.slots ?? []).map((s) => s.id).filter((id) => kept.has(id));
     return sameContent(order, slots.map((s) => s.id));
   });
   if (!inOrder) slots.sort(byDate);
@@ -433,7 +440,7 @@ export function mergeServerCopy(
     // Saved by a version that didn't remember the account's copy. If nobody has
     // saved since this browser last did, the account's copy is what we started from.
     if ((local.lastEditedAt ?? null) === (server.lastEditedAt ?? null)) from = { base: planContent(server) };
-    else if (local.updated <= server.updated && !unsaved) return { plan: server, notices: [] };
+    else if (planTime(local.updated) <= server.updated && !unsaved) return { plan: server, notices: [] };
   }
   const notices: MergeNotice[] = [];
   const merged = mergePlanContent(planContent(local), planContent(server), from, (text, usd) =>
@@ -443,5 +450,5 @@ export function mergeServerCopy(
   // Newer than both, so browsers on an older version of the app (newest copy
   // wins) take the combined one.
   const bump = sameContent(merged, planContent(local)) ? 0 : 1;
-  return { plan: { ...server, ...merged, updated: Math.max(local.updated + bump, server.updated + 1) }, notices };
+  return { plan: { ...server, ...merged, updated: Math.max(planTime(local.updated) + bump, server.updated + 1) }, notices };
 }

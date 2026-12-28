@@ -4,7 +4,7 @@ import { generateSlots, planWithoutStPatricks } from "@/lib/calc/semester";
 import { fetchVisibleNames } from "./profiles";
 import { placementsWithActivityIds } from "@/lib/calc/activities";
 import { planFields } from "@/lib/planMerge";
-import { readPlanData } from "@/lib/readPlanData";
+import { planTime, readPlanData } from "@/lib/readPlanData";
 
 export interface PlanRow {
   id: string;
@@ -69,7 +69,7 @@ const NO_NAME = "a friend";
 /** The part of a plan stored in its row's `data`. Used for both creating and
  * updating, so a new Plan field can't be saved by one and dropped by the other. */
 export function planData(p: Plan): PlanRow["data"] {
-  return { ...planFields(p), created: p.created, updated: p.updated };
+  return { ...planFields(p), created: planTime(p.created), updated: planTime(p.updated) };
 }
 
 /** Row for creating a brand-new plan (owner-only INSERT — sharing columns
@@ -80,7 +80,7 @@ export function planToInsertRow(userId: string, p: Plan) {
     user_id: userId,
     name: p.name,
     data: planData(p),
-    updated_at: new Date(p.updated).toISOString(),
+    updated_at: new Date(planTime(p.updated)).toISOString(),
   };
 }
 

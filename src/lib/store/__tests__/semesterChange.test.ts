@@ -325,13 +325,36 @@ describe("importing a plan", () => {
     expect(where(placed)).toEqual({ vienna: "Mar 16–18" });
   });
 
+  it.each(["2037-05-24", "2030-05-24", "20270-05-24"])("keeps a plan whose last day was typed as %s, which can then be corrected", (end) => {
+    store().regenerateSlotsFor(store().activeId, { ...DEFAULT_SEMESTER, end });
+    const slot = plan().slots!.find((s) => s.kind === "weekend" && s.s[0] === 3)!;
+    store().addStop(slot.id, "vienna");
+    store().switchPlan(imported(plan()).id);
+    expect(plan().semester!.end).toBe(end);
+    expect(slotOn(slot.date)?.date).toBe(slot.date);
+    expect(where()).toMatchObject({ vienna: slot.date, rome: "Feb 27–28" });
+    expect(plan().slots!.length).toBeLessThan(400);
+    const asked = semesterWarning(plan(), S);
+    change(S);
+    // still on its dates, or named first
+    if (where().vienna !== slot.date) expect(asked).toContain(slot.date);
+    expect(plan().semester).toEqual(S);
+    expect(where()).toMatchObject({ rome: "Feb 27–28" });
+  });
+
   it("ignores a broken or hostile calendar in the file", () => {
-    const p = imported({
+    const broken = (semester: unknown) => imported({
       ...plan(),
-      semester: { start: "0001-01-01", end: "9999-12-31", breaks: [] },
+      semester,
       slots: [{ id: "__proto__", s: [1, 1], e: [1, 2] }, { id: "w5", label: 5, s: [13, 40], e: "x", kind: "boom" }, null],
     });
+    const p = broken({ start: "0001-13-01", end: "soon", breaks: [] });
     expect(p.semester).toEqual(DEFAULT_SEMESTER);
     expect(p.slots!.length).toBeGreaterThan(10);
+    // a date field can give these, so they're read, but they can't hang the page
+    const long = broken({ start: "0001-01-01", end: "9999-12-31", breaks: [] });
+    expect(long.semester!.end).toBe("9999-12-31");
+    expect(long.slots!.length).toBeLessThan(400);
+    expect(long.slots!.every((s) => s.kind !== ("boom" as string) && s.id !== "__proto__")).toBe(true);
   });
 });

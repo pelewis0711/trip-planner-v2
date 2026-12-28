@@ -9,7 +9,7 @@
 import type { Plan } from "@/lib/store/plan";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
 import type { Slot, SlotKind } from "@/data/slots";
-import { fmtMonthDay, type CustomBreak, type SemesterConfig } from "@/lib/calc/semester";
+import { fmtMonthDay, isCalendarDate, type CustomBreak, type SemesterConfig } from "@/lib/calc/semester";
 import { migrateAct } from "@/lib/calc/activities";
 
 export function downloadPlanJson(plan: Plan) {
@@ -45,7 +45,7 @@ const MAX_IMPORT_CHARS = 2_000_000;
 // calendar slots, a handful of stops each) -- they exist to bound a
 // maliciously-crafted file, not to constrain normal use.
 const MAX_PLANS_PER_IMPORT = 50;
-const MAX_SLOTS_PER_PLAN = 300;
+const MAX_SLOTS_PER_PLAN = 400;
 const MAX_STOPS_PER_SLOT = 20;
 
 // Keys that can trigger prototype pollution if used as a plain object's
@@ -122,19 +122,15 @@ export function sanitizePlacements(v: unknown): Placements {
 
 const isDay = (v: unknown): v is [number, number] =>
   Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] >= 1 && v[0] <= 12 && v[1] >= 1 && v[1] <= 31;
-const isDate = (v: unknown): v is string =>
-  typeof v === "string" && /^20\d\d-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v));
 const isKind = (v: unknown): v is SlotKind => v === "weekend" || v === "special" || v === "break" || v === "post";
 const isId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v) && !DANGEROUS_KEYS.has(v);
 const items = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).filter(isPlainObject) : []);
 
 function sanitizeSemester(v: unknown): SemesterConfig | undefined {
-  if (!isPlainObject(v) || !isDate(v.start) || !isDate(v.end) || v.start >= v.end) return undefined;
-  // weekends are generated one by one, so an absurd length would hang the page
-  if (Date.parse(v.end) - Date.parse(v.start) > 800 * 86400000) return undefined;
+  if (!isPlainObject(v) || !isCalendarDate(v.start) || !isCalendarDate(v.end) || v.start >= v.end) return undefined;
   const breaks: CustomBreak[] = [];
   for (const b of items(v.breaks, 50)) {
-    if (!isId(b.id) || !isDate(b.start) || !isDate(b.end) || b.start > b.end || !isKind(b.kind) || b.kind === "weekend") continue;
+    if (!isId(b.id) || !isCalendarDate(b.start) || !isCalendarDate(b.end) || b.start > b.end || !isKind(b.kind) || b.kind === "weekend") continue;
     breaks.push({ id: b.id, label: String(b.label ?? "").slice(0, 200), start: b.start, end: b.end, kind: b.kind });
   }
   return { start: v.start, end: v.end, breaks };

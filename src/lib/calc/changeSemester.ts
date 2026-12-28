@@ -10,7 +10,7 @@ import { TRIPS } from "@/data/trips";
 import { LEGACY_SLOTS, type Slot } from "@/data/slots";
 import type { Placements } from "./types";
 import type { Plan } from "@/lib/store/plan";
-import { generateSlots, type SemesterConfig } from "./semester";
+import { generateSlots, isBeyond, type SemesterConfig } from "./semester";
 
 type CalendarPlan = Pick<Plan, "semester" | "slots" | "placements" | "deletedAutoSlots">;
 
@@ -39,14 +39,14 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function slotRange(slot: Pick<Slot, "s" | "e">, semester: SemesterConfig): Range {
   const from = Date.parse(semester.start);
   const to = Date.parse(semester.end);
-  const first = Number(semester.start.slice(0, 4));
+  const first = Number(semester.start.split("-")[0]);
   const distance = (y: number) => {
     const t = Date.UTC(y, slot.s[0] - 1, slot.s[1]);
     return Math.max(0, from - t, t - to);
   };
   const year = [first, first + 1, first - 1].reduce((best, y) => (distance(y) < distance(best) ? y : best));
   const endYear = slot.e[0] < slot.s[0] ? year + 1 : year;
-  return { start: `${year}-${pad(slot.s[0])}-${pad(slot.s[1])}`, end: `${endYear}-${pad(slot.e[0])}-${pad(slot.e[1])}` };
+  return { start: `${String(year).padStart(4, "0")}-${pad(slot.s[0])}-${pad(slot.s[1])}`, end: `${String(endYear).padStart(4, "0")}-${pad(slot.e[0])}-${pad(slot.e[1])}` };
 }
 
 export const sameRange = (a: Range, b: Range) => a.start === b.start && a.end === b.end;
@@ -70,6 +70,7 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
   const dated = (slot: Slot, sem: SemesterConfig): Dated => ({ slot, on: slotRange(slot, sem) });
   // what the old and new dates produce by themselves, without the student's edits
   const generatedBefore = plan.semester ? generateSlots(plan.semester).map((s) => dated(s, before)) : [];
+  const madeBefore = generatedBefore.map((g) => g.slot);
   const generated = generateSlots(semester).map((s) => dated(s, semester));
   const free = new Set(generated.filter((g) => !isDeleted(g.slot)));
   // trips from before plans had their own calendar are in the old fixed one
@@ -132,7 +133,7 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
   for (const o of open) {
     const { slot, on } = o;
     const wroteOn = !!slot.note || (!!plan.semester && isRenamed(o));
-    const ownDates = !generatedBefore.some((g) => sameRange(g.on, on));
+    const ownDates = !generatedBefore.some((g) => sameRange(g.on, on)) && !(plan.semester && isBeyond(slot, plan.semester, madeBefore));
     const inSemester = on.start >= semester.start && on.end <= semester.end;
     const stays = generated.some((g) => sameRange(g.on, on)) || (ownDates && (sameWindow || inSemester));
     // an empty weekend only stays for dates the student chose
@@ -143,7 +144,7 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
   // hand-made weekends always stay, but have no year of their own
   for (const slot of kept) {
     if (!isCustomSlot(slot.id) || !hasTrip(slot)) continue;
-    const [from, to] = [before, semester].map((x) => slotRange(slot, x).start.slice(0, 4));
+    const [from, to] = [before, semester].map((x) => slotRange(slot, x).start.split("-")[0]);
     if (from !== to) moved.push({ slot, from: `${slot.date}, ${from}`, to: `${slot.date}, ${to}` });
   }
 
@@ -170,7 +171,7 @@ export function semesterWarning(plan: CalendarPlan, semester: SemesterConfig): s
   if (!lost.length && !lostNotes.length && !moved.length) return null;
   const trips = (s: Slot) => plan.placements[s.id].stops.map((x) => TRIP_NAME.get(x.tripId) ?? "a trip").join(" and ");
   // the year only matters when it's the year that changes
-  const year = (s: SemesterConfig | undefined) => s?.start.slice(0, 4);
+  const year = (s: SemesterConfig | undefined) => s?.start.split("-")[0];
   const inYear = plan.semester && year(plan.semester) !== year(semester) ? `, ${year(plan.semester)}` : "";
   const parts = [];
   if (lost.length) {
