@@ -71,7 +71,7 @@ export interface Plan {
   shareViewToken?: string | null;
   shareCollabToken?: string | null;
   collaboratorIds?: string[];
-  lastEditedBy?: string | null; // a name or role to show, never an email
+  lastEditedBy?: string | null; // a name to show, never an email
   lastEditedAt?: number | null;
 }
 
@@ -291,7 +291,7 @@ function withActive(
   return {
     plans: {
       ...state.plans,
-      [state.activeId]: { ...p, ...fn(p), updated: Date.now() },
+      [state.activeId]: { ...p, ...fn(p), updated: editTime(p) },
     },
   };
 }
@@ -392,10 +392,27 @@ function withRemotePlans<S extends PlanRefs & Pick<PlanStoreState, "knownCopies"
   return { ...state, ...refs, knownCopies, mergeNotices };
 }
 
+/** A friend's plan as kept for Compare: the plan, without its sharing setup. */
+const compareCopy = (p: Plan): Plan => ({
+  ...p,
+  readOnly: true,
+  shareViewToken: undefined,
+  shareCollabToken: undefined,
+  collaboratorIds: undefined,
+});
+
 const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
 
 const mayEdit = (p: Plan, userId: string | null) =>
   !p.ownerId || p.ownerId === userId || !!(userId && p.collaboratorIds?.includes(userId));
+
+/** `updated` for a new edit: always later than the one before, or an edit in
+ * the same millisecond as a save would look saved. */
+const editTime = (p: Plan) => Math.max(Date.now(), p.updated + 1);
+
+/** A plan opened signed out doesn't say whose it is. It can be kept for Compare,
+ * but never stands in for a plan in the account: it would be saved as a new one. */
+const fromAccount = (p: Plan) => !!p.ownerId;
 
 /** Plans whose latest edit the server doesn't have yet. Compares `updated`, not
  * object identity: recording a successful save makes a new object without
@@ -846,7 +863,7 @@ export const usePlanStore = create<PlanStoreState>()(
         set((state) => {
           const p = state.plans[id];
           if (!p || !name.trim()) return state;
-          return { plans: { ...state.plans, [id]: { ...p, name: name.trim(), updated: Date.now() } } };
+          return { plans: { ...state.plans, [id]: { ...p, name: name.trim(), updated: editTime(p) } } };
         }),
 
       deletePlan: (id) =>
@@ -914,8 +931,9 @@ export const usePlanStore = create<PlanStoreState>()(
 
       setUserId: (userId) => set({ userId }),
 
-      mergeAccount: (userId, remotePlans, unreadable = []) =>
+      mergeAccount: (userId, fetched, unreadable = []) =>
         set((state) => {
+          const remotePlans = fetched.filter(fromAccount);
           let s = withAccount(state, userId);
           const own = remotePlans.filter((p) => p.ownerId === userId).sort(newestFirst);
 
@@ -971,7 +989,8 @@ export const usePlanStore = create<PlanStoreState>()(
           };
         }),
 
-      mergeRemote: (remotePlans) => {
+      mergeRemote: (fetched) => {
+        const remotePlans = fetched.filter(fromAccount);
         set((state) => ({
           ...withRemotePlans(state, remotePlans, state.userId),
           savedUpdated: { ...state.savedUpdated, ...Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])) },
@@ -1022,7 +1041,7 @@ export const usePlanStore = create<PlanStoreState>()(
           return {
             plans: {
               ...state.plans,
-              [id]: { ...p, semester, slots, placements, deletedAutoSlots, updated: Date.now() },
+              [id]: { ...p, semester, slots, placements, deletedAutoSlots, updated: editTime(p) },
             },
           };
         }),
@@ -1037,7 +1056,7 @@ export const usePlanStore = create<PlanStoreState>()(
           const refs = local && !local.readOnly ? withRenamedPlan(state, plan.id, uid()) : state;
           return {
             ...refs,
-            plans: { ...refs.plans, [plan.id]: { ...plan, readOnly: true } },
+            plans: { ...refs.plans, [plan.id]: compareCopy(plan) },
             guestPlanIds: state.userId ? state.guestPlanIds : [...new Set([...state.guestPlanIds, plan.id])],
           };
         }),
@@ -1073,7 +1092,7 @@ export const usePlanStore = create<PlanStoreState>()(
           if (active && !theirs && !active.home && !active.semester && semester) {
             const { slots, placements, deletedAutoSlots } = recomputeSlots(active, semester);
             const now = Date.now();
-            const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: now };
+            const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: editTime(active) };
             refs = { ...state, plans: { ...state.plans, [activeId]: filled } };
             // no longer a blank placeholder, so it needs an id of its own
             if (activeId === DEFAULT_ID) refs = withRenamedPlan(refs, DEFAULT_ID, uid());
@@ -1097,7 +1116,7 @@ export const usePlanStore = create<PlanStoreState>()(
     {
       storage: planStorage(),
       name: "activePlan",
-      version: 5,
+      version: 6,
       partialize: (state) => ({
         plans: state.plans,
         activeId: state.activeId,
@@ -1125,8 +1144,11 @@ export const usePlanStore = create<PlanStoreState>()(
       // list position to permanent activity ids. Also runs after the older
       // steps, so it covers every starting version.
       //
-      // version 4 -> 5: lastEditedBy holds a name or role; an address saved
+      // version 4 -> 5: lastEditedBy holds a name to show; an address saved
       // there by an earlier version is dropped, in every account's copy.
+      //
+      // version 5 -> 6: plans kept for Compare hold no sharing setup, in every
+      // account's copy. Plans the student can edit are untouched.
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
     }
   )
@@ -1135,15 +1157,18 @@ export const usePlanStore = create<PlanStoreState>()(
 /** The persist migration, exported so tests run exactly what the app runs
  * (Zustand's persist API isn't attached without browser storage). */
 export function migratePersistedPlans(persisted: unknown, version: number): PlanStoreState {
-  return withEditorNames(withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version))));
+  return withTidyPlans(withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version))));
 }
 
-/** The next account load fills the name in again. */
-function withEditorNames(state: PlanStoreState): PlanStoreState {
+function tidyPlan(p: Plan): Plan {
+  const tidy = p?.readOnly ? compareCopy(p) : p;
+  // the next account load fills the name in again
+  return tidy?.lastEditedBy?.includes("@") ? { ...tidy, lastEditedBy: null } : tidy;
+}
+
+function withTidyPlans(state: PlanStoreState): PlanStoreState {
   const clean = (plans: Record<string, Plan>) =>
-    Object.fromEntries(
-      Object.entries(plans ?? {}).map(([id, p]) => [id, p?.lastEditedBy?.includes("@") ? { ...p, lastEditedBy: null } : p])
-    );
+    Object.fromEntries(Object.entries(plans ?? {}).map(([id, p]) => [id, tidyPlan(p)]));
   const next = { ...state, plans: clean(state.plans) };
   if (state.otherAccounts) {
     next.otherAccounts = Object.fromEntries(

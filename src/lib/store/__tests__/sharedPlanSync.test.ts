@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
-import { migratePersistedPlans, usePlanStore, type Plan } from "@/lib/store/plan";
+import { migratePersistedPlans, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
 import { DEFAULT_SEMESTER } from "@/lib/calc/semester";
 import { mergePlanContent, planContent, type PlanContent } from "@/lib/planMerge";
 import { downloadPlanJson } from "@/lib/planIO";
@@ -331,6 +331,21 @@ describe.each([["after the SQL has been run", true], ["before the SQL has been r
       expect(notices(b)).toEqual([]);
     });
 
+    it("an edit in the same millisecond as a save still counts as unsaved", async () => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60000);
+      try {
+        await b.editAndSave(add("w5", "rome"));
+        for (const edit of [add("w6", "paris"), () => store().renamePlan(ID, "Spring"), () => store().regenerateSlotsFor(ID, { ...DEFAULT_SEMESTER, end: "2027-05-30" })]) {
+          await b.at(edit);
+          expect(plansToSave(b.state()).map((p) => p.id)).toEqual([ID]);
+          await b.save();
+          expect(plansToSave(b.state())).toEqual([]);
+        }
+      } finally {
+        now.mockRestore();
+      }
+    });
+
     it("a save whose answer got lost isn't mistaken for someone else's change", async () => {
       b.opts.loseReply = true;
       await b.editAndSave(() => (store().setBudget(1), store().addStop("w5", "rome")));
@@ -518,6 +533,74 @@ describe("a plan whose saved data isn't what it should be", () => {
     const { name, ...data } = await saved();
     expect(name).toBeTruthy();
     expect(copy(readPlanData(data))).toEqual(data);
+  });
+});
+
+describe("what belongs to the account, not to the plan", () => {
+  const share = () => db.exec(`reset role; update plans set share_view_token='view1', share_collab_token='edit1' where id='${ID}'`);
+  const PRIVATE = ["view1", "edit1", A, B, "@"];
+
+  it("remembered copies, messages and exported plans hold no links, ids or addresses", async () => {
+    await share();
+    // and none that somebody put inside the plan itself
+    const extra = { shareCollabToken: "edit1", collaboratorIds: [B], ownerId: A, lastEditedBy: "a@illinois.edu" };
+    await asUser(db, A, `select update_plan_data('${ID}','P',${q({ ...(await saved()), ...extra })}::jsonb)`);
+    await b.open();
+    await a.open();
+    await a.editAndSave(() => store().setBudget(100));
+    b.opts.loseReply = true; // leaves a "sent" copy behind as well
+    await b.editAndSave(() => (store().setBudget(200), store().updateSlotNote("w2", "Mom visits")));
+    expect(notices(b)).toHaveLength(1);
+    expect(b.state().knownCopies[ID].sent).toBeTruthy();
+    // still in the plan itself, where the app needs them
+    expect(b.plan()).toMatchObject({ shareCollabToken: "edit1", ownerId: A, collaboratorIds: [B] });
+    for (const x of [a, b]) {
+      const text = JSON.stringify([x.state().knownCopies, x.state().mergeNotices]);
+      for (const s of PRIVATE) expect(text).not.toContain(s);
+    }
+  });
+
+  it("a merged plan keeps its own id, name, owner and access, whatever its contents say", async () => {
+    const other = { id: "p_other", name: "Other", ownerId: C, readOnly: true };
+    await asUser(db, A, `select update_plan_data('${ID}','Renamed',${q({ ...(await saved()), ...other, updated: Date.now() })}::jsonb)`);
+    await b.editAndSave(add("w5", "rome"));
+    await b.open();
+    expect(b.plan()).toMatchObject({ id: ID, name: "Renamed", ownerId: A, collaboratorIds: [B] });
+    expect(b.plan().readOnly).toBeUndefined();
+    expect(b.state().plans.p_other).toBeUndefined();
+    expect(trips(await saved(), "w5")).toEqual(["rome"]);
+    expect(Object.keys(await saved())).not.toContain("ownerId");
+  });
+
+  it.each(["mergeRemote", "mergeAccount"] as const)("a copy opened signed out never replaces or uploads over a plan in the account (%s)", async (how) => {
+    const visitor = { ...b.plan(), ownerId: undefined, collaboratorIds: [], name: "Visitor copy", budget: 5, updated: Date.now() + 1000 };
+    const before = await saved();
+    const saves = b.saves();
+    await b.at(async () => {
+      if (how === "mergeRemote") store().mergeRemote([visitor, { ...visitor, id: "p_visitor" }]);
+      else store().mergeAccount(B, [b.plan(), visitor, { ...visitor, id: "p_visitor" }]);
+      await b.sync.save();
+    });
+    expect(b.plan()).toMatchObject({ ownerId: A, name: before.name });
+    expect(b.state().plans.p_visitor).toBeUndefined();
+    expect(await saved()).toEqual(before);
+    expect(b.saves()).toBe(saves);
+  });
+
+  it("a Compare copy opened signed out is neither uploaded nor remembered", async () => {
+    const c = browser(C);
+    await c.at(() => store().addSharedPlan({ ...a.plan(), ownerId: undefined }));
+    const before = await saved();
+    await c.at(async () => (await c.sync.load(C), await c.sync.save()));
+    expect(c.plan()).toMatchObject({ readOnly: true });
+    expect([c.saves(), c.state().pendingSyncIds, c.state().knownCopies[ID]]).toEqual([0, [], undefined]);
+    expect(await saved()).toEqual(before);
+  });
+
+  it("moving to saved-data version 6 keeps edits still waiting to be merged", async () => {
+    await b.at(() => store().updateStop("w1", 0, { nights: 3 }));
+    const { knownCopies, mergeNotices, plans } = migratePersistedPlans(copy(b.state()), 5);
+    expect(copy({ knownCopies, mergeNotices, plans })).toEqual(copy({ knownCopies: b.state().knownCopies, mergeNotices: b.state().mergeNotices, plans: b.state().plans }));
   });
 });
 

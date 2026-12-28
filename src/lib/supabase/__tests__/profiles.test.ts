@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { fetchVisibleNames, personLabel } from "../profiles";
+import { fetchVisibleNames } from "../profiles";
 
 // The client side of names on shared plans, plus source-level guards. The
 // database side runs against the real migrations in sharedNames.test.ts.
@@ -50,20 +50,6 @@ describe("fetchVisibleNames", () => {
     ["offline", new Error("Failed to fetch")],
   ])("is empty instead of throwing when the lookup is %s", async (_, result) => {
     expect((await fetchVisibleNames(fakeClient(result).client, ["a"], null)).size).toBe(0);
-  });
-});
-
-describe("personLabel", () => {
-  const plan = { ownerId: "o", collaboratorIds: ["a", "b"] };
-  const names = new Map([["b", "Bea"]]);
-  it.each([
-    ["b", "Bea"],
-    ["o", "Plan owner"],
-    ["a", "Collaborator 1"],
-    ["left", "A collaborator"],
-  ])("%s -> %s", (id, label) => expect(personLabel(id, names, plan)).toBe(label));
-  it("doesn't number an only collaborator", () => {
-    expect(personLabel("a", names, { ownerId: "o", collaboratorIds: ["a"] })).toBe("A collaborator");
   });
 });
 

@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { getSharedPlan, joinPlanAsCollaborator } from "@/lib/supabase/sharing";
+import { getSharedPlan, isEditLink, joinPlanAsCollaborator } from "@/lib/supabase/sharing";
 import { fetchVisibleNames } from "@/lib/supabase/profiles";
 import { usePlanStore, type Plan } from "@/lib/store/plan";
 import { useAuthStore } from "@/lib/store/auth";
@@ -20,6 +20,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
   const money = (n: number) => formatMoney(n, currency);
 
   const [plan, setPlan] = useState<Plan | null>(null);
+  const [isCollabLink, setIsCollabLink] = useState(false);
   const [ownerName, setOwnerName] = useState<string | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "not-found">("loading");
   const [joining, setJoining] = useState(false);
@@ -33,11 +34,11 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
         setStatus("not-found");
         return;
       }
+      const [canEdit, names] = await Promise.all([isEditLink(supabase, token, p), fetchVisibleNames(supabase, [p.ownerId])]);
+      if (cancelled) return;
       setPlan(p);
-      if (p.ownerId) {
-        const names = await fetchVisibleNames(supabase, [p.ownerId]);
-        if (!cancelled) setOwnerName(names.get(p.ownerId) ?? null);
-      }
+      setIsCollabLink(canEdit);
+      setOwnerName((p.ownerId && names.get(p.ownerId)) || null);
       setStatus("ready");
     });
     return () => {
@@ -50,8 +51,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
     return <Centered>This link no longer works. Ask for a new one.</Centered>;
   }
 
-  const isCollabLink = plan.shareCollabToken === token;
-  const sharedBy = user && user.id === plan.ownerId ? "you" : (ownerName ?? "the plan owner");
+  const sharedBy = user && user.id === plan.ownerId ? "you" : (ownerName ?? "a friend");
   const g = planGrandTotals(plan);
   const slots = getSlotsForPlan(plan).filter((s) => plan.placements[s.id]?.stops.length);
 
