@@ -11,7 +11,19 @@ import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types"
 import { migrateAct } from "@/lib/calc/activities";
 
 export function downloadPlanJson(plan: Plan) {
-  const text = JSON.stringify({ kind: "study-abroad-plan", version: 2, plan }, null, 2);
+  // the file is the plan itself
+  const contents: Plan = {
+    ...plan,
+    ownerId: undefined,
+    readOnly: undefined,
+    shareViewToken: undefined,
+    shareCollabToken: undefined,
+    collaboratorIds: undefined,
+    sharingEnded: undefined,
+    lastEditedBy: undefined,
+    lastEditedAt: undefined,
+  };
+  const text = JSON.stringify({ kind: "study-abroad-plan", version: 2, plan: contents }, null, 2);
   const blob = new Blob([text], { type: "application/json" });
   const href = URL.createObjectURL(blob);
   const a = document.createElement("a");

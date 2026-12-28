@@ -49,7 +49,7 @@ export default function PlanCard({
   const projected = blendedTotals(plan.placements, makeCtx(plan.home, plan.bag), plan.defaultTravelers ?? 1).blend;
   const overBudget = plan.budget !== null && projected > plan.budget;
   const isOwner = !plan.ownerId || plan.ownerId === currentUserId;
-  const isCollaboration = !plan.readOnly && plan.ownerId && plan.ownerId !== currentUserId;
+  const isCollaboration = !plan.readOnly && plan.sharingEnded === undefined && plan.ownerId && plan.ownerId !== currentUserId;
   const livePrices = useLivePriceStore((s) => s.prices);
   const liveHotelPrices = useLiveHotelPriceStore((s) => s.prices);
   const currency = usePlanStore((s) => s.defaultCurrency);
@@ -129,10 +129,12 @@ export default function PlanCard({
       {(plan.readOnly || isCollaboration) && (
         <p className="mt-1 text-xs text-muted">
           {plan.readOnly ? "A friend's plan, view only" : "Shared with you to edit"}
-          {plan.lastEditedBy && `. Last edited by ${plan.lastEditedBy}`}
+          {plan.lastEditedBy && `. Last edited: ${plan.lastEditedBy}`}
           {plan.lastEditedBy && plan.lastEditedAt ? `, ${new Date(plan.lastEditedAt).toLocaleDateString()}` : ""}
         </p>
       )}
+
+      {plan.sharingEnded !== undefined && <p className="mt-1 text-xs text-muted">No longer shared with you</p>}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {plan.readOnly ? (

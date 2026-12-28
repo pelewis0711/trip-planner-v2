@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEFAULT_ID, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
-import { fetchProfileEmails } from "./profiles";
+import { fetchVisibleNames } from "./profiles";
 import { planData, planToInsertRow, rowToPlan, savePlanData, type PlanRow } from "./sharing";
 
 // Copies plans between this browser and the account. AuthSync decides WHEN
@@ -80,6 +80,29 @@ async function deletePlans(supabase: SupabaseClient, ids: string[]): Promise<boo
   return !error;
 }
 
+/** The sign-in this browser is using, if it has a few minutes left to run. */
+async function currentSignIn(supabase: SupabaseClient, userId: string): Promise<string | null> {
+  const session = (await supabase.auth?.getSession())?.data.session;
+  if (session?.user.id !== userId || (session.expires_at ?? 0) * 1000 - Date.now() < 3 * 60_000) return null;
+  return session.access_token;
+}
+
+/** Whether the account can still open this plan; null if that isn't certain. A
+ * request without a sign-in also gets an empty list, so "no" only counts when
+ * the same, unexpired sign-in was there before and after. */
+async function stillShared(supabase: SupabaseClient, userId: string, id: string): Promise<boolean | null> {
+  try {
+    const signIn = await currentSignIn(supabase, userId);
+    if (!signIn) return null;
+    const { data, error } = await supabase.from("plans").select("*").eq("id", id);
+    if (error || !Array.isArray(data)) return null;
+    if (data.length) return true;
+    return (await currentSignIn(supabase, userId)) === signIn ? false : null;
+  } catch {
+    return null;
+  }
+}
+
 export interface PlanSync {
   /** Fetches the account's plans, merges them, then saves what's newer here.
    * False if the account couldn't be reached: call again later. */
@@ -92,6 +115,9 @@ export interface PlanSync {
 
 export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId: string) => boolean = () => true): PlanSync {
   const toDelete = new Set<string>();
+  // Plans the account is known to have. A friend's plan that isn't among them
+  // gets looked up before the next save.
+  let known = new Set<string>();
   // One at a time, so a plan whose first save is still on its way isn't created twice.
   let chain: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(job: () => Promise<T>): Promise<T> => {
@@ -100,9 +126,25 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
     return run;
   };
 
+  /** Finds friends' plans that are no longer shared with this student. */
+  async function checkSharing(userId: string) {
+    const store = usePlanStore.getState;
+    const unsure = Object.values(store().plans).filter(
+      (p) => !p.readOnly && p.ownerId && p.ownerId !== userId && p.collaboratorIds?.includes(userId) && !known.has(p.id)
+    );
+    for (const p of unsure) {
+      const shared = await stillShared(supabase, userId, p.id);
+      if (shared) known.add(p.id);
+      // not if they signed out or joined it again while we were asking
+      else if (shared === false && store().userId === userId && store().plans[p.id]?.collaboratorIds === p.collaboratorIds)
+        store().endSharing(p.id);
+    }
+  }
+
   async function saveNow() {
     const userId = usePlanStore.getState().userId;
     if (!userId) return;
+    await checkSharing(userId);
     // Each plan is its own request, so one that's refused can't hold up the rest.
     const results = await Promise.all(
       plansToSave(usePlanStore.getState()).map((p) =>
@@ -115,6 +157,10 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
     if (toDelete.size) {
       const ids = [...toDelete];
       if (await deletePlans(supabase, ids)) ids.forEach((id) => toDelete.delete(id));
+    }
+    if (results.includes(false)) {
+      for (const p of plansToSave(usePlanStore.getState())) known.delete(p.id);
+      await checkSharing(userId);
     }
     // Signed out meanwhile: the plans on screen may not be the ones just sent.
     if (usePlanStore.getState().userId !== userId) return;
@@ -132,13 +178,11 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
       return false;
     }
     const rows = [...(owned.data ?? []), ...(collaborated.data ?? [])] as PlanRow[];
-    const emails = await fetchProfileEmails(
-      supabase,
-      rows.flatMap((r) => [r.user_id, r.last_edited_by, ...(r.collaborator_ids ?? [])].filter((x): x is string => !!x))
-    );
+    const names = await fetchVisibleNames(supabase, rows.map((r) => r.last_edited_by), userId);
     if (!stillSignedIn(userId)) return false;
+    known = new Set(rows.map((r) => r.id));
     toDelete.clear();
-    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, emails)));
+    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, names)));
     await saveNow();
     return true;
   }
