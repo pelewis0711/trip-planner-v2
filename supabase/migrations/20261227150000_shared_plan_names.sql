@@ -5,13 +5,13 @@
 -- Shared plans show who made, edited or commented on them. That name now comes
 -- from the person's profile, under the profile privacy rule that already
 -- exists (wn_can_see_identity, 0013/0015). When the rule says no, the app shows
--- "Plan owner" or "Collaborator 1" instead.
+-- "a friend" instead.
 --
 -- Don't re-run 0009 after this one: it would put its older versions back.
 begin;
 
 -- The names the caller may see among p_ids. Anyone they may not see, or who has
--- no profile, is simply left out.
+-- no profile, is simply left out. So is a name with an @ in it.
 create or replace function public.get_visible_names(p_ids uuid[])
 returns table (id uuid, display_name text)
 language sql
@@ -22,6 +22,7 @@ as $$
   select p.id, p.display_name
   from public.public_profiles p
   where p.id = any(p_ids[1:500])
+    and p.display_name not like '%@%'
     and public.wn_can_see_identity(p.id);
 $$;
 revoke execute on function public.get_visible_names(uuid[]) from public, anon;

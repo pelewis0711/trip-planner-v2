@@ -51,7 +51,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
   }
 
   const isCollabLink = plan.shareCollabToken === token;
-  const sharedBy = user && user.id === plan.ownerId ? "you" : (ownerName ?? "the plan owner");
+  const sharedBy = user && user.id === plan.ownerId ? "you" : (ownerName ?? "a friend");
   const g = planGrandTotals(plan);
   const slots = getSlotsForPlan(plan).filter((s) => plan.placements[s.id]?.stops.length);
 

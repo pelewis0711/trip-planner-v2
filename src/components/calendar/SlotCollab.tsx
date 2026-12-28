@@ -3,8 +3,7 @@
 import Icon from "@/components/ui/Icon";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import type { Plan } from "@/lib/store/plan";
-import { fetchVisibleNames, personLabel } from "@/lib/supabase/profiles";
+import { fetchVisibleNames } from "@/lib/supabase/profiles";
 import {
   fetchVotes,
   setVote,
@@ -29,15 +28,14 @@ function timeAgo(iso: string): string {
 }
 
 export default function SlotCollab({
-  plan,
+  planId,
   slotId,
   userId,
 }: {
-  plan: Pick<Plan, "id" | "ownerId" | "collaboratorIds">;
+  planId: string;
   slotId: string;
   userId: string;
 }) {
-  const planId = plan.id;
   const [votes, setVotes] = useState<VoteRow[]>([]);
   const [comments, setComments] = useState<CommentRow[]>([]);
   const [names, setNames] = useState<Map<string, string>>(new Map());
@@ -123,7 +121,7 @@ export default function SlotCollab({
         {comments.map((c) => (
           <div key={c.id} className="flex items-start justify-between gap-2 text-sm">
             <div>
-              <span className="font-semibold text-ink">{c.user_id === userId ? "You" : personLabel(c.user_id, names, plan)}</span>{" "}
+              <span className="font-semibold text-ink">{c.user_id === userId ? "You" : (names.get(c.user_id) ?? "A friend")}</span>{" "}
               <span className="text-muted">{timeAgo(c.created_at)}</span>
               <div className="text-ink">{c.body}</div>
             </div>
