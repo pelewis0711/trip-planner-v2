@@ -121,6 +121,46 @@ describe("what the database returns", () => {
     expect(await names(STRANGER)).toEqual([]);
   });
 
+  it("leaves out a name with an @ in it, even for a friend", async () => {
+    await befriend(OWNER, COLLAB);
+    await admin(`update public_profiles set display_name='owner@illinois.edu' where id='${OWNER}'`);
+    expect(await names(COLLAB)).toEqual([{ id: COLLAB, display_name: "Cory Collab" }]);
+  });
+
+  it.each([["owner", OWNER], ["collaborator", COLLAB], ["stranger", STRANGER], ["signed-out visitor", null]])(
+    "tables and lookups give the %s only their own address",
+    async (_, me) => {
+      await befriend(OWNER, COLLAB);
+      await admin(`update social_settings set discoverable=true;
+        insert into plan_comments(plan_id,slot_id,user_id,body) values('p1','s1','${COLLAB}','hi');
+        insert into plan_votes(plan_id,slot_id,user_id,emoji) values('p1','s1','${COLLAB}','x')`);
+      const tables = (await db.query<{ name: string }>("select quote_ident(table_name) as name from information_schema.tables where table_schema='public'")).rows;
+      expect(tables.length).toBeGreaterThan(15);
+      const own = all.indexOf(me ?? "");
+      const others = ["owner@", "collab@", "collab2@", "stranger@"].filter((_, i) => i !== own);
+      const queries = [
+        ...tables.map((t) => `select * from ${t.name}`),
+        "select * from get_shared_plan('view1')",
+        "select * from get_shared_plan('collab1')",
+        "select get_shared_plan_owner_email('view1')",
+        `select * from get_visible_names(${idList})`,
+        "select search_people()",
+        "select suggest_people()",
+        "select list_friendships()",
+        "select get_public_profile('owner1')",
+        "select get_public_profile('collab1')",
+      ];
+      let answered = 0;
+      for (const sql of queries) {
+        const seen = await (me ? asUser(db, me, sql) : asVisitor(sql)).then((r) => JSON.stringify(r.rows), () => null);
+        if (seen === null) continue; // refused
+        answered++;
+        for (const address of others) expect(seen, sql).not.toContain(address);
+      }
+      expect(answered).toBeGreaterThan(me ? 15 : 0);
+    }
+  );
+
   it("can be run twice, and plans still open for owner and collaborator", async () => {
     await admin(readFileSync(MIGRATION, "utf8"));
     for (const me of [OWNER, COLLAB]) {
@@ -133,7 +173,7 @@ describe("what the database returns", () => {
 function namesOnPlans() {
   it("collaborators see a neutral label for someone they can't see", async () => {
     expect(await load(COLLAB2)).toBe(true);
-    expect(stored().lastEditedBy).toBe("Collaborator 1");
+    expect(stored().lastEditedBy).toBe("a friend");
     expect(JSON.stringify(usePlanStore.getState())).not.toContain("@");
   });
 
@@ -147,14 +187,14 @@ function namesOnPlans() {
     expect(stored().lastEditedBy).toBe("You");
     await load(COLLAB);
     expect(stored().name).toBe("Renamed");
-    expect(stored().lastEditedBy).toBe("Collaborator 2");
+    expect(stored().lastEditedBy).toBe("a friend");
   });
 
   it("a link opens for a signed-out visitor and for a stranger who then joins", async () => {
     const seen = await getSharedPlan(client(null), "view1");
-    expect(seen).toMatchObject({ id: "p1", ownerId: OWNER, lastEditedBy: null });
+    expect(seen).toMatchObject({ id: "p1", lastEditedBy: "a friend" });
     const joined = await joinPlanAsCollaborator(client(STRANGER), "collab1");
-    expect(joined).toMatchObject({ id: "p1", ownerId: OWNER, lastEditedBy: "Collaborator 1" });
+    expect(joined).toMatchObject({ id: "p1", ownerId: OWNER, lastEditedBy: "a friend" });
     expect(JSON.stringify([seen, joined])).not.toContain("@");
   });
 }

@@ -70,7 +70,7 @@ export interface Plan {
   shareViewToken?: string | null;
   shareCollabToken?: string | null;
   collaboratorIds?: string[];
-  lastEditedBy?: string | null; // a name or role to show, never an email
+  lastEditedBy?: string | null; // a name to show, never an email
   lastEditedAt?: number | null;
 }
 
@@ -1043,7 +1043,7 @@ export const usePlanStore = create<PlanStoreState>()(
       // list position to permanent activity ids. Also runs after the older
       // steps, so it covers every starting version.
       //
-      // version 4 -> 5: lastEditedBy holds a name or role; an address saved
+      // version 4 -> 5: lastEditedBy holds a name to show; an address saved
       // there by an earlier version is dropped, in every account's copy.
       //
       // version 5 -> 6: plans kept for Compare hold no sharing setup, in every

@@ -134,7 +134,7 @@ describe("joining, Compare and the owner's own links", () => {
   it("a view link opens the plan; the edit link joins it", async () => {
     const c = client(STRANGER);
     const seen = await getSharedPlan(c, "view1");
-    expect(seen).toMatchObject({ id: "p1", name: "Spring", home: "Prague", ownerId: OWNER });
+    expect(seen).toMatchObject({ id: "p1", name: "Spring", home: "Prague", ownerId: OWNER, lastEditedBy: "a friend" });
     for (const t of ["view1", seen!.shareCollabToken ?? "", seen!.id]) expect(await joinPlanAsCollaborator(c, t)).toBeNull();
     expect(await as(STRANGER, "select id from plans")).toEqual([]);
 
@@ -201,7 +201,7 @@ describe("joining, Compare and the owner's own links", () => {
 
   it("a plan kept in Compare is just the plan", () => {
     store().addSharedPlan({ ...plan(), shareViewToken: "view1", shareCollabToken: "edit1", collaboratorIds: [COLLAB] });
-    expect(store().plans.p1).toMatchObject({ name: "Spring", ownerId: OWNER, readOnly: true, lastEditedBy: "Plan owner" });
+    expect(store().plans.p1).toMatchObject({ name: "Spring", ownerId: OWNER, readOnly: true, lastEditedBy: "a friend" });
     expectJustThePlan(store().plans.p1);
   });
 });
@@ -228,7 +228,7 @@ describe("before the migration has been run", () => {
 
 const plan = (extra: Partial<Plan> = {}): Plan => ({
   id: "p1", name: "Spring", home: "Prague", bag: "cabin", budget: 900, placements: {}, slots: [], created: 1, updated: 5,
-  ownerId: OWNER, lastEditedBy: "Plan owner", lastEditedAt: 7, ...extra,
+  ownerId: OWNER, lastEditedBy: "a friend", lastEditedAt: 7, ...extra,
 });
 const links = { shareViewToken: "view1", shareCollabToken: "edit1", collaboratorIds: [COLLAB] };
 function expectJustThePlan(p: unknown) {

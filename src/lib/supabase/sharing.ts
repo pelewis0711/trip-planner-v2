@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Plan } from "@/lib/store/plan";
 import { generateSlots, planWithoutStPatricks } from "@/lib/calc/semester";
-import { fetchVisibleNames, personLabel } from "./profiles";
+import { fetchVisibleNames } from "./profiles";
 import { placementsWithActivityIds } from "@/lib/calc/activities";
 
 export interface PlanRow {
@@ -45,9 +45,8 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
     shareViewToken: row.share_view_token,
     shareCollabToken: row.share_collab_token,
     collaboratorIds: row.collaborator_ids ?? [],
-    lastEditedBy: row.last_edited_by
-      ? personLabel(row.last_edited_by, names, { ownerId: row.user_id, collaboratorIds: row.collaborator_ids })
-      : null,
+    // edited, but by someone this viewer has no name for: "a friend"
+    lastEditedBy: row.last_edited_at ? (names.get(row.last_edited_by ?? "") ?? "a friend") : null,
     lastEditedAt: row.last_edited_at ? new Date(row.last_edited_at).getTime() : null,
   });
 }
