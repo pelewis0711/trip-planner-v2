@@ -25,6 +25,8 @@ export default function PrivacyPage() {
             so you can pick up where you left off on another device. That&apos;s everything we keep, and
             nobody else can see it unless you share a plan. Signing
             out doesn&apos;t erase the copy saved in that browser, so be careful on a shared computer.
+            Unsaved changes to your profile stay in that browser tab until you save, cancel, sign out,
+            or close the tab.
           </p>
           <p>
             <b className="text-ink">If you share a plan</b>{" "}with a view link, anyone who has that link

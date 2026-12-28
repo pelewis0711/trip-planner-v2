@@ -22,32 +22,33 @@ export async function fetchOwnProfile(supabase: SupabaseClient, userId: string):
   return data as PublicProfileRow | null;
 }
 
-export type SaveResult = { ok: true; row: PublicProfileRow } | { ok: false; error: { code?: string; message?: string } };
+export type SaveResult = { ok: true; row: PublicProfileRow } | { ok: false; stale?: boolean; error: { code?: string; message?: string } };
 
 /** Create (with the 18+ confirmation) or update the caller's own profile.
- * The database stamps the confirmation time and enforces every rule. */
+ * `savedAt` is the `updated_at` of the profile the form is based on, or null to
+ * create one. If it was saved elsewhere since, nothing is written and the
+ * result is `stale`. The database stamps both times and enforces every rule. */
 export async function saveOwnProfile(
   supabase: SupabaseClient,
   userId: string,
   draft: ProfileDraft,
-  opts: { isNew: boolean; avatarPath?: string | null }
+  opts: { savedAt: string | null; avatarPath?: string | null }
 ): Promise<SaveResult> {
   const cols = {
     ...draftToColumns(draft),
     ...(opts.avatarPath !== undefined ? { avatar_path: opts.avatarPath } : {}),
   };
-  const query = opts.isNew
-    ? supabase
-        .from("public_profiles")
-        .insert({ id: userId, ...cols, adult_confirmed_at: new Date().toISOString() })
-        .select("*")
-        .single()
-    : supabase.from("public_profiles").update(cols).eq("id", userId).select("*").single();
+  const table = supabase.from("public_profiles");
+  const query =
+    opts.savedAt === null
+      ? table.insert({ id: userId, ...cols, adult_confirmed_at: new Date().toISOString() }).select("*").single()
+      : table.update(cols).eq("id", userId).eq("updated_at", opts.savedAt).select("*").maybeSingle();
   const { data, error } = await query;
-  if (error || !data) {
+  if (error) {
     console.error("Failed to save public profile", error);
-    return { ok: false, error: { code: error?.code, message: error?.message } };
+    return { ok: false, error: { code: error.code, message: error.message } };
   }
+  if (!data) return { ok: false, stale: true, error: {} };
   return { ok: true, row: data as PublicProfileRow };
 }
 

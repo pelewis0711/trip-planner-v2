@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { DELETE_CONFIRM_WORD, LOCAL_STORAGE_KEYS } from "@/lib/social/accountDeletion";
+import { clearProfileDraft } from "@/lib/social/profileDraft";
 import { usePlanStore } from "@/lib/store/plan";
 import { cardClass, inputClass } from "@/components/social/controls";
 
@@ -46,6 +47,7 @@ export default function DeleteAccountPage() {
         /* storage unavailable: nothing to clear */
       }
     }
+    clearProfileDraft();
     // The open page still holds the plans and would write them straight back.
     usePlanStore.getState().forgetAccount();
     await createClient().auth.signOut().catch(() => {});
