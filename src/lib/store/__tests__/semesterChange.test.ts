@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SEMESTER, generateSlots, type SemesterConfig } from "@/lib/calc/semester";
-import { semesterWarning, weekendRows } from "@/lib/calc/changeSemester";
+import { changeSemester, semesterWarning, slotRange, weekendRows } from "@/lib/calc/changeSemester";
 import { parsePlanFile } from "@/lib/planIO";
 import { slotsToBeLost, usePlanStore, type Plan } from "@/lib/store/plan";
 
@@ -129,6 +129,98 @@ describe("changing the semester", () => {
   });
 });
 
+it("a weekend moved to other dates stays there without a trip too, and isn't offered twice", () => {
+  store().updateSlotDates("w7", [3, 9], [3, 10]);
+  const { slots } = plan();
+  change({});
+  expect(plan().slots).toEqual(slots);
+  change({ end: "2027-05-30" });
+  expect(slotOn("Mar 9–10")).toBeTruthy();
+});
+
+describe("random edits, then random semester dates", () => {
+  let seed = 0;
+  const n = (max: number) => (seed = (seed * 48271) % 2147483647) % max;
+  const pick = <T,>(xs: T[]) => xs[n(xs.length)];
+  beforeEach(() => void (seed = 20261229));
+
+  const edits: ((id: string) => void)[] = [
+    (id) => store().addStop(id, pick(["rome", "paris", "budapest"])),
+    (id) => store().addStop(id, pick(["rome", "paris", "budapest"])),
+    (id) => store().clearSlot(id),
+    (id) => store().setActual(id, "tr", 1 + n(500)),
+    (id) => store().setTravelersFor(id, 1 + n(6)),
+    (id) => store().updateSlotNote(id, `Note ${n(99)}`),
+    (id) => store().renameSlot(id, `Name ${n(99)}`),
+    (id) => store().updateSlotDates(id, [3, 1 + n(9)], [3, 10 + n(9)]),
+    (id) => store().deleteSlot(id),
+    () => store().addSlot(`Mine ${n(99)}`, [4, 1 + n(9)], [4, 10 + n(9)], "special"),
+  ];
+  const semesters = (): SemesterConfig => ({
+    start: pick(["2027-01-10", "2027-01-24", "2027-02-10", "2027-02-20"]),
+    end: pick(["2027-05-24", "2027-05-10", "2027-06-10"]),
+    breaks: [...(n(4) ? S.breaks : []), ...(n(2) ? [{ id: "x", label: "Reading week", start: "2027-02-22", end: "2027-03-01", kind: "break" as const }] : [])],
+  });
+
+  it("keeps everything on its dates, or names it first", () => {
+    const wrong: string[] = [];
+    for (let round = 0; round < 1500; round++) {
+      usePlanStore.setState(initial, true);
+      store().setOnboardingDefaults("Prague", S, true, "USD");
+      for (let again = 0; again < 3; again++) {
+        for (let i = 0; i < 4; i++) pick(edits)(pick(plan().slots!).id);
+        const before = plan();
+        const next = n(5) ? semesters() : before.semester!;
+        const { lost, lostNotes, moved } = changeSemester(before, next);
+        const asked = semesterWarning(before, next) ?? "";
+        change(next);
+        const after = plan();
+        const bad = (what: string) => wrong.push(`#${round}.${again} ${what} | ${JSON.stringify([before.semester, next])}`);
+
+        for (const s of before.slots!) {
+          const now = after.slots!.find((x) => x.id === s.id);
+          const p = before.placements[s.id];
+          const own = !!s.note || /^Name/.test(s.label);
+          if ([...lost, ...lostNotes].some((x) => x.id === s.id)) {
+            if (now) bad(`said ${s.id} would go, but it stayed`);
+            if (!asked.includes(s.date) || !asked.includes(s.label)) bad(`not named: ${s.label}`);
+            continue;
+          }
+          if (!now) {
+            if (p?.stops.length || own) bad(`gone silently: ${s.id} ${s.label} ${s.date}`);
+            continue;
+          }
+          if (p && after.placements[s.id] !== p) bad(`trip changed: ${s.id}`);
+          if (s.note !== now.note || (/^Name/.test(s.label) && s.label !== now.label)) bad(`note or name changed: ${s.id}`);
+          if (s.date !== now.date) {
+            if (s.kind === "weekend") bad(`weekend moved: ${s.id}`);
+            if (p?.stops.length && !(moved.some((m) => m.slot.id === s.id) && asked.includes(now.date))) bad(`moved silently: ${s.id}`);
+          }
+        }
+        if (asked && !lost.length && !lostNotes.length && !moved.length) bad("asked for nothing");
+        const ids = after.slots!.map((s) => s.id);
+        if (new Set(ids).size !== ids.length) bad("two weekends share an id");
+        if (Object.keys(after.placements).some((id) => !ids.includes(id))) bad("trip on no weekend");
+        // every weekend of the new semester is there, unless deleted, re-dated or edited
+        if (next.start !== before.semester!.start) {
+          const on = after.slots!.map((s) => slotRange(s, next));
+          for (const g of generateSlots(next).filter((x) => x.kind === "weekend").map((x) => slotRange(x, next)))
+            if (!on.some((x) => x.start <= g.end && g.start <= x.end)) bad(`missing ${g.start}`);
+        }
+        change(next);
+// (a weekend both renamed and moved doesn't say which one it was, so the
+        // empty one in its old place may be offered again; a moved weekend's
+        // automatic number can change)
+        const known = (x: Plan) => JSON.stringify(x.slots!.filter((s) => after.slots!.some((y) => y.id === s.id)).map((s) => ({ ...s, label: s.label.replace(/^Weekend \d+$/, "") })));
+        const extra = plan().slots!.length - after.slots!.length;
+        const unclear = after.slots!.filter((s) => /^Name/.test(s.label) && !generateSlots(next).some((g) => g.date === s.date)).length;
+        if (known(plan()) !== known(after) || extra > unclear) bad("saving again changed something");
+      }
+    }
+    expect(wrong.length, wrong.slice(0, 6).join("\n")).toBe(0);
+  }, 60000);
+});
+
 describe("what the student is asked", () => {
   const ask = (next: Partial<SemesterConfig>) => semesterWarning(plan(), { ...plan().semester!, ...next });
 
@@ -138,6 +230,17 @@ describe("what the student is asked", () => {
 
   it("names the trips that would be removed, with their dates", () => {
     expect(ask({ start: "2027-02-14" })).toMatch(/will be removed: Vienna \(Weekend 2, Feb 6–7\)\.\s+Save anyway\?$/);
+  });
+
+  it("names weekends with a note or a name of their own, even without a trip", () => {
+    store().updateSlotNote("w1", "Mom visits");
+    store().renameSlot("w3", "Exam weekend");
+    const text = ask({ start: "2027-02-20" })!;
+    expect(text).toMatch(/will be removed: Vienna \(Weekend 2, Feb 6–7\)\./);
+    expect(text).toContain('You wrote something on these weekends, which will be removed too: Weekend 1 (Jan 30–31), note "Mom visits"; Exam weekend (Feb 13–14).');
+    store().clearAll();
+    expect(ask({ start: "2027-02-20" })).toMatch(/^You wrote something on these weekends, which aren't in the new semester and will be removed: /);
+    expect(ask({ start: "2027-01-04" })).toBeNull();
   });
 
   it("says so when a trip's break moves, and keeps the trip", () => {
@@ -208,6 +311,18 @@ describe("importing a plan", () => {
   it("puts a first-version file's trips on their dates, even without a home city", () => {
     const stops = [{ tripId: "rome", nights: 2, act: [], sig: [], l: 0, fd: 0 }];
     expect(where(imported({ home: "Nowhere", placements: { s01: { stops } } }))).toEqual({ rome: "Jan 30–31" });
+  });
+
+  it("goes through the usual clean-up: an old file's automatic St. Patrick's window goes, unless it has a trip", () => {
+    const patrick = { id: "sp", label: "ST. PATRICK'S", start: "2027-03-16", end: "2027-03-18", kind: "special" as const };
+    const semester = { ...S, breaks: [...S.breaks, patrick] };
+    const old = { ...plan(), semester, slots: generateSlots(semester) };
+    const p = imported(old);
+    expect(slotOn("Mar 16–18", p)).toBeUndefined();
+    expect(p.semester!.breaks.map((b) => b.id)).toEqual(["brk", "post"]);
+    expect(where(p)).toEqual(where());
+    const placed = imported({ ...old, placements: { cb_sp: plan().placements.w2 } });
+    expect(where(placed)).toEqual({ vienna: "Mar 16–18" });
   });
 
   it("ignores a broken or hostile calendar in the file", () => {

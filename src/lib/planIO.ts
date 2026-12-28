@@ -13,8 +13,18 @@ import { fmtMonthDay, type CustomBreak, type SemesterConfig } from "@/lib/calc/s
 import { migrateAct } from "@/lib/calc/activities";
 
 export function downloadPlanJson(plan: Plan) {
-  // who edited it last is for the people on the plan, not for the file
-  const text = JSON.stringify({ kind: "study-abroad-plan", version: 2, plan: { ...plan, lastEditedBy: undefined } }, null, 2);
+  // the file is the plan itself: whose it is and who's on it stay in the account
+  const contents: Plan = {
+    ...plan,
+    ownerId: undefined,
+    readOnly: undefined,
+    shareViewToken: undefined,
+    shareCollabToken: undefined,
+    collaboratorIds: undefined,
+    lastEditedBy: undefined,
+    lastEditedAt: undefined,
+  };
+  const text = JSON.stringify({ kind: "study-abroad-plan", version: 2, plan: contents }, null, 2);
   const blob = new Blob([text], { type: "application/json" });
   const href = URL.createObjectURL(blob);
   const a = document.createElement("a");

@@ -2,10 +2,11 @@ import { readFileSync } from "node:fs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PGlite } from "@electric-sql/pglite";
 import { asUser, socialDatabase } from "@/lib/social/__tests__/database";
-import { migratePersistedPlans, usePlanStore, type Plan } from "@/lib/store/plan";
+import { migratePersistedPlans, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
 import { DEFAULT_SEMESTER, generateSlots } from "@/lib/calc/semester";
 import { mergePlanContent, planContent, type PlanContent } from "@/lib/planMerge";
 import { downloadPlanJson } from "@/lib/planIO";
+import { readPlanData } from "@/lib/readPlanData";
 import { q, syncClient } from "./syncClient";
 
 // Two people (or one person on two devices) with the same plan open. Saving
@@ -240,6 +241,64 @@ describe.each([["after the SQL has been run", true], ["before the SQL has been r
       await settles();
     });
 
+    const enterDetails = () => (store().setActual("w1", "tr", 120), store().setTravelersFor("w1", 3));
+
+    it("amounts paid and travelers saved first keep the trip someone else removes", async () => {
+      await a.editAndSave(enterDetails);
+      await b.editAndSave(() => store().removeStop("w1", 0));
+      expect((await saved()).placements.w1).toMatchObject({ stops: [{ tripId: "vienna" }], actual: { tr: 120 }, travelers: 3 });
+      expect(notices(b)).toEqual([expect.stringContaining("You removed Vienna from Weekend 1")]);
+      await settles();
+    });
+
+    it("entered for a trip that was already removed: you see what wasn't kept", async () => {
+      await a.editAndSave(() => store().removeStop("w1", 0));
+      await b.editAndSave(enterDetails);
+      expect(trips(await saved(), "w1")).toEqual([]);
+      expect(b.state().mergeNotices).toEqual([
+        expect.objectContaining({ text: expect.stringMatching(/Weekend 1 .*removed somewhere else.*travel wasn't kept/), usd: 120 }),
+        expect.objectContaining({ text: expect.stringContaining("Yours was 3.") }),
+      ]);
+      await settles();
+    });
+
+    it("an amount paid never ends up on the trip that replaced yours", async () => {
+      await a.editAndSave(() => (store().clearSlot("w1"), store().addStop("w1", "rome")));
+      await b.editAndSave(enterDetails);
+      expect((await saved()).placements.w1).toEqual({ stops: [expect.objectContaining({ tripId: "rome" })] });
+      expect(b.state().mergeNotices[0]).toMatchObject({ usd: 120 });
+    });
+
+    it("a deleted weekend that is kept stays kept when the dates are saved again", async () => {
+      await a.editAndSave(() => store().updateSlotNote("w3", "Exam"));
+      await b.editAndSave(() => store().deleteSlot("w3"));
+      const s = await saved();
+      expect([slot(s, "w3")?.note, s.deletedAutoSlots ?? []]).toEqual(["Exam", []]);
+      expect(notices(b)).toEqual([expect.stringMatching(/^You deleted Weekend 3 .*it was kept\.$/)]);
+      await b.editAndSave(() => store().regenerateSlotsFor(ID, plan().semester!));
+      expect(slot(await saved(), "w3")).toBeTruthy();
+    });
+
+    it.each([["note first", true], ["semester first", false]])("a note on a weekend the new semester doesn't have is kept (%s)", async (_, noteFirst) => {
+      const note = () => store().updateSlotNote("w2", "Mom visits");
+      const later = () => store().regenerateSlotsFor(ID, { ...DEFAULT_SEMESTER, start: "2027-02-14" });
+      const date = slot(a.plan(), "w2")!.date;
+      await a.editAndSave(noteFirst ? note : later);
+      await b.editAndSave(noteFirst ? later : note);
+      expect((await saved()).slots!.filter((x) => x.note).map((x) => [x.date, x.note])).toEqual([[date, "Mom visits"]]);
+      expect(notices(b)).toEqual([expect.stringContaining("isn't in the new semester dates, but something was changed on it")]);
+      await settles();
+    });
+
+    it("both reordering a weekend's trips differently is mentioned", async () => {
+      await a.editAndSave(() => (store().addStop("w1", "rome"), store().addStop("w1", "paris")));
+      await b.open();
+      await a.editAndSave(() => store().moveStop("w1", 0, 2));
+      await b.editAndSave(() => store().moveStop("w1", 0, 1));
+      expect(trips(await saved(), "w1")).toEqual(["rome", "paris", "vienna"]);
+      expect(notices(b)).toEqual([expect.stringContaining("order of the trips")]);
+    });
+
     it("both making the same change is no clash", async () => {
       for (const x of [a, b]) await x.editAndSave(() => (store().setBudget(800), store().removeStop("w1", 0)));
       expect(await saved()).toMatchObject({ budget: 800, placements: {} });
@@ -291,6 +350,21 @@ describe.each([["after the SQL has been run", true], ["before the SQL has been r
       const s = await saved();
       expect(["w3", "w5", "w6"].map((x) => trips(s, x))).toEqual([["budapest"], ["rome"], ["paris"]]);
       expect(notices(b)).toEqual([]);
+    });
+
+    it("an edit in the same millisecond as a save still counts as unsaved", async () => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60000);
+      try {
+        await b.editAndSave(add("w5", "rome"));
+        for (const edit of [add("w6", "paris"), () => store().renamePlan(ID, "Spring"), () => store().regenerateSlotsFor(ID, { ...DEFAULT_SEMESTER, end: "2027-05-30" })]) {
+          await b.at(edit);
+          expect(plansToSave(b.state()).map((p) => p.id)).toEqual([ID]);
+          await b.save();
+          expect(plansToSave(b.state())).toEqual([]);
+        }
+      } finally {
+        now.mockRestore();
+      }
     });
 
     it("a save whose answer got lost isn't mistaken for someone else's change", async () => {
@@ -390,6 +464,164 @@ describe("other people's email addresses", () => {
     downloadPlanJson(b.plan());
     expect(files).toHaveLength(1);
     expect(files[0]).not.toMatch(/@|lastEditedBy|knownCopies|mergeNotices/);
+  });
+});
+
+describe("a plan whose saved data isn't what it should be", () => {
+  const withW1 = (p: Plan, w1: unknown) => ({ ...p, placements: { ...p.placements, w1 } });
+  const stop = (p: Plan, patch: object) => withW1(p, { stops: [{ ...p.placements.w1.stops[0], ...patch }] });
+  const put = async (data: unknown) => asUser(db, A, `select update_plan_data('${ID}','P',${q(data)}::jsonb)`);
+  const own = async () => {
+    await db.exec("reset role");
+    return (await db.query<{ b: number }>(`select data->'budget' b from plans where user_id='${B}'`)).rows[0]?.b;
+  };
+  const raw = async () => {
+    await db.exec("reset role");
+    return (await db.query<{ d: string }>(`select data::text d from plans where id='${ID}'`)).rows[0].d;
+  };
+
+  // parts an older version could have left out: nothing to lose, so filled in
+  it.each<[string, (p: Plan) => unknown]>([
+    ["no list of foods", (p) => stop(p, { sig: undefined, l: 1 })],
+    ["no list of activities", (p) => stop(p, { act: undefined, l: 1 })],
+    ["a weekend without trips", (p) => withW1(p, {})],
+    ["an empty weekend", (p) => withW1(p, null)],
+    ["no breaks", (p) => ({ ...p, semester: { ...p.semester, breaks: undefined } })],
+    ["nothing at all", () => ({})],
+  ])("still syncs with %s", async (_, change) => {
+    await b.at(() => (store().newPlan("Own"), store().switchPlan(ID), store().updateStop("w1", 0, { nights: 3 })));
+    await put(change(await saved()));
+    await b.at(() => b.sync.save());
+    await b.open();
+    expect(await own()).toBeNull(); // saved, with no budget yet
+    expect(b.state().pendingSyncIds).toEqual([]);
+  });
+
+  it.each<[string, (p: Plan) => unknown]>([
+    ["weekends stored as text", (p) => ({ ...p, slots: "x" })],
+    ["a weekend without dates", (p) => ({ ...p, slots: [...p.slots!, { id: "custom_z", label: "z" }] })],
+    ["trips that aren't a list", (p) => withW1(p, { stops: "vienna" })],
+    ["foods that aren't a list", (p) => stop(p, { sig: 5 })],
+    ["an endless semester", (p) => ({ ...p, slots: undefined, semester: { start: "2027-01-01", end: "9999-01-01", breaks: [] } })],
+    ["a list instead of a plan", () => []],
+  ])("with %s, is left alone while everything else syncs", async (_, change) => {
+    await b.at(() => (store().newPlan("Own"), store().switchPlan(ID), store().updateStop("w1", 0, { nights: 3 })));
+    await put(change(await saved()));
+    const before = await raw();
+    for (const budget of [777, 888]) {
+      await b.at(async () => {
+        const id = Object.values(store().plans).find((p) => p.name === "Own")!.id;
+        store().switchPlan(id);
+        store().setBudget(budget);
+        await b.sync.save();
+      });
+      expect(await own()).toBe(budget);
+      await b.open();
+    }
+    expect(await raw()).toBe(before); // never saved over
+    expect(b.plan().placements.w1.stops[0].nights).toBe(3); // and still here
+    expect(b.state().pendingSyncIds).toEqual([ID]);
+    expect(b.state().mergeNotices).toEqual([expect.objectContaining({ planId: ID, unreadable: true })]);
+
+    // once it's fine again, the edit made here goes in
+    await a.at(() => usePlanStore.setState({ savedUpdated: {} }));
+    await put({ ...a.plan(), name: undefined });
+    await b.open();
+    expect((await saved()).placements.w1.stops[0].nights).toBe(3);
+  });
+
+  it("that hasn't been edited here isn't shown as waiting to be saved", async () => {
+    await put({ ...(await saved()), slots: "x" });
+    await b.open();
+    expect(b.plan().slots?.length).toBeGreaterThan(0); // the copy here still works
+    expect(b.state().pendingSyncIds).toEqual([]);
+    // an edit made here afterwards does wait
+    await b.editAndSave(() => store().setBudget(50));
+    expect(b.state().pendingSyncIds).toEqual([ID]);
+    await b.open();
+    expect(b.state().pendingSyncIds).toEqual([ID]);
+  });
+
+  it("reading a normal plan changes nothing in it", async () => {
+    await a.editAndSave(() => {
+      store().setActual("w1", "tr", null);
+      store().setTravelersFor("w1", 2);
+      store().updateSlotNote("w2", "Exam");
+      store().deleteSlot("w4");
+      store().addSlot("Mine", [3, 1], [3, 4], "special");
+      store().setUseLivePrices(true);
+    });
+    const { name, ...data } = await saved();
+    expect(name).toBeTruthy();
+    expect(copy(readPlanData(data))).toEqual(data);
+  });
+});
+
+describe("what belongs to the account, not to the plan", () => {
+  const share = () => db.exec(`reset role; update plans set share_view_token='view1', share_collab_token='edit1' where id='${ID}'`);
+  const PRIVATE = ["view1", "edit1", A, B, "@"];
+
+  it("remembered copies, messages and exported plans hold no links, ids or addresses", async () => {
+    await share();
+    // and none that somebody put inside the plan itself
+    const extra = { shareCollabToken: "edit1", collaboratorIds: [B], ownerId: A, lastEditedBy: "a@illinois.edu" };
+    await asUser(db, A, `select update_plan_data('${ID}','P',${q({ ...(await saved()), ...extra })}::jsonb)`);
+    await b.open();
+    await a.open();
+    await a.editAndSave(() => store().setBudget(100));
+    b.opts.loseReply = true; // leaves a "sent" copy behind as well
+    await b.editAndSave(() => (store().setBudget(200), store().updateSlotNote("w2", "Mom visits")));
+    expect(notices(b)).toHaveLength(1);
+    expect(b.state().knownCopies[ID].sent).toBeTruthy();
+    // still in the plan itself, where the app needs them
+    expect(b.plan()).toMatchObject({ shareCollabToken: "edit1", ownerId: A, collaboratorIds: [B] });
+    for (const x of [a, b]) {
+      const text = JSON.stringify([x.state().knownCopies, x.state().mergeNotices]);
+      for (const s of PRIVATE) expect(text).not.toContain(s);
+    }
+  });
+
+  it("a merged plan keeps its own id, name, owner and access, whatever its contents say", async () => {
+    const other = { id: "p_other", name: "Other", ownerId: C, readOnly: true };
+    await asUser(db, A, `select update_plan_data('${ID}','Renamed',${q({ ...(await saved()), ...other, updated: Date.now() })}::jsonb)`);
+    await b.editAndSave(add("w5", "rome"));
+    await b.open();
+    expect(b.plan()).toMatchObject({ id: ID, name: "Renamed", ownerId: A, collaboratorIds: [B] });
+    expect(b.plan().readOnly).toBeUndefined();
+    expect(b.state().plans.p_other).toBeUndefined();
+    expect(trips(await saved(), "w5")).toEqual(["rome"]);
+    expect(Object.keys(await saved())).not.toContain("ownerId");
+  });
+
+  it.each(["mergeRemote", "mergeAccount"] as const)("a copy opened signed out never replaces or uploads over a plan in the account (%s)", async (how) => {
+    const visitor = { ...b.plan(), ownerId: undefined, collaboratorIds: [], name: "Visitor copy", budget: 5, updated: Date.now() + 1000 };
+    const before = await saved();
+    const saves = b.saves();
+    await b.at(async () => {
+      if (how === "mergeRemote") store().mergeRemote([visitor, { ...visitor, id: "p_visitor" }]);
+      else store().mergeAccount(B, [b.plan(), visitor, { ...visitor, id: "p_visitor" }]);
+      await b.sync.save();
+    });
+    expect(b.plan()).toMatchObject({ ownerId: A, name: before.name });
+    expect(b.state().plans.p_visitor).toBeUndefined();
+    expect(await saved()).toEqual(before);
+    expect(b.saves()).toBe(saves);
+  });
+
+  it("a Compare copy opened signed out is neither uploaded nor remembered", async () => {
+    const c = browser(C);
+    await c.at(() => store().addSharedPlan({ ...a.plan(), ownerId: undefined }));
+    const before = await saved();
+    await c.at(async () => (await c.sync.load(C), await c.sync.save()));
+    expect(c.plan()).toMatchObject({ readOnly: true });
+    expect([c.saves(), c.state().pendingSyncIds, c.state().knownCopies[ID]]).toEqual([0, [], undefined]);
+    expect(await saved()).toEqual(before);
+  });
+
+  it("moving to saved-data version 6 keeps edits still waiting to be merged", async () => {
+    await b.at(() => store().updateStop("w1", 0, { nights: 3 }));
+    const { knownCopies, mergeNotices, plans } = migratePersistedPlans(copy(b.state()), 5);
+    expect(copy({ knownCopies, mergeNotices, plans })).toEqual(copy({ knownCopies: b.state().knownCopies, mergeNotices: b.state().mergeNotices, plans: b.state().plans }));
   });
 });
 

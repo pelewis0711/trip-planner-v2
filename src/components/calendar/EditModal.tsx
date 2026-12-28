@@ -199,7 +199,7 @@ export default function EditModal({
       })}
 
       {userId && plan.ownerId && (plan.ownerId === userId || plan.collaboratorIds?.includes(userId)) && (
-        <SlotCollab plan={plan} slotId={slot.id} userId={userId} />
+        <SlotCollab planId={plan.id} slotId={slot.id} userId={userId} />
       )}
     </Dialog>
   );

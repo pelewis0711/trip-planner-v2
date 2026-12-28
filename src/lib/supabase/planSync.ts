@@ -160,7 +160,19 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
     const names = await fetchVisibleNames(supabase, rows.map((r) => r.last_edited_by), userId);
     if (!stillSignedIn(userId)) return false;
     toDelete.clear();
-    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, names)));
+    // One plan that can't be read mustn't stop the others. It isn't saved over
+    // either: updatePlan reads it again first, and fails there.
+    const plans: Plan[] = [];
+    const unreadable: PlanRow[] = [];
+    for (const row of rows) {
+      try {
+        plans.push(rowToPlan(row, names));
+      } catch (e) {
+        console.error("Couldn't read a saved plan", e);
+        unreadable.push(row);
+      }
+    }
+    usePlanStore.getState().mergeAccount(userId, plans, unreadable);
     await saveNow();
     return true;
   }

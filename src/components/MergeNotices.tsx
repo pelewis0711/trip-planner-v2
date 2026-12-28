@@ -13,14 +13,15 @@ export default function MergeNotices() {
   const dismiss = usePlanStore((s) => s.dismissMergeNotices);
 
   if (!notices.length) return null;
-  const names = [...new Set(notices.map((n) => plans[n.planId]?.name).filter(Boolean))];
+  const clashes = notices.filter((n) => !n.unreadable);
+  const names = [...new Set(clashes.map((n) => plans[n.planId]?.name).filter(Boolean))];
 
   return (
     <div className="mx-auto w-full max-w-7xl px-4 pt-3 sm:px-6">
       <div role="status" className="flex items-start justify-between gap-3 rounded-lg border border-border bg-surface p-4 text-sm text-ink">
         <div className="min-w-0">
           <p className="font-semibold">
-            {names.length ? names.join(" and ") : "Your plan"} was edited in two places at once
+            {clashes.length ? `${names.join(" and ") || "Your plan"} was edited in two places at once` : "A plan couldn't be read"}
           </p>
           <ul className="mt-1 max-h-48 list-disc space-y-1 overflow-y-auto pl-4 break-words">
             {notices.map((n, i) => (

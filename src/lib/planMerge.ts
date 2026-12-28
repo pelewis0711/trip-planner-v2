@@ -9,6 +9,7 @@ import { TRIPS } from "@/data/trips";
 import type { Slot } from "@/data/slots";
 import { rangesOverlap, sameRange, slotRange } from "@/lib/calc/changeSemester";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
+import { generateSlots } from "@/lib/calc/semester";
 import type { Plan } from "@/lib/store/plan";
 
 /** Everything a student can change in a plan. This is what gets saved and
@@ -58,6 +59,8 @@ export interface MergeNotice {
   text: string;
   /** Their own amount that wasn't kept, in USD. */
   usd?: number;
+  /** Not a clash: the account's copy couldn't be read, so it was left alone. */
+  unreadable?: true;
 }
 type Notify = (text: string, usd?: number) => void;
 
@@ -144,7 +147,9 @@ function mergeStop(c: Copies<Stop>, mine: Stop, theirs: Stop, where: string, not
   };
 }
 
-function mergeStops(c: Copies<Stop[]>, where: string, notify: Notify): Stop[] {
+/** `keepTheirs`: something else about the weekend was changed on their side, so
+ * a trip this side removed stays. */
+function mergeStops(c: Copies<Stop[]>, where: string, notify: Notify, keepTheirs = false) {
   const maps = each(c, byTrip);
   const stops: Stop[] = [];
   const added = { mine: [] as string[], theirs: [] as string[] };
@@ -154,11 +159,13 @@ function mergeStops(c: Copies<Stop[]>, where: string, notify: Notify): Stop[] {
       stops.push(mergeStop(s, s.mine, s.theirs, where, notify));
       continue;
     }
-    const kept = pick(s, (mine) =>
+    const clash = (mine: Stop | undefined) =>
       mine
         ? notify(`${tripName(mine.tripId)} was removed from ${where} somewhere else, so your changes to it weren't kept.`)
-        : notify(`You removed ${tripName(s.theirs!.tripId)} from ${where}, but it was changed somewhere else, so it was kept.`)
-    );
+        : notify(`You removed ${tripName(s.theirs!.tripId)} from ${where}, but it was changed somewhere else, so it was kept.`);
+    const force = keepTheirs && !!s.theirs && !!s.base;
+    if (force) clash(undefined);
+    const kept = force ? s.theirs : pick(s, clash);
     if (!kept) continue;
     stops.push(kept);
     if (!s.base && !s.sent) added[s.mine ? "mine" : "theirs"].push(tripName(kept.tripId));
@@ -168,7 +175,11 @@ function mergeStops(c: Copies<Stop[]>, where: string, notify: Notify): Stop[] {
       `You added ${added.mine.join(" and ")} to ${where}, and ${added.theirs.join(" and ")} was added there somewhere else. Both were kept.`
     );
   }
-  return stops;
+  const shared = each(maps, (m) => [...m.keys()].filter((k) => c.mine && c.theirs && maps.mine!.has(k) && maps.theirs!.has(k)));
+  pick(shared.base?.length === shared.mine?.length ? shared : {}, () =>
+    notify(changedTwice(`The order of the trips in ${where}`))
+  );
+  return { stops, added };
 }
 
 const PAID: [keyof SlotActuals, string][] = [
@@ -178,22 +189,54 @@ const PAID: [keyof SlotActuals, string][] = [
   ["ac", "activities"],
 ];
 
+/** What's entered for the whole weekend rather than for one trip in it. */
+function details(p: Placement | undefined) {
+  const { tr, lo, fo, ac } = p?.actual ?? {};
+  const all: Partial<Record<keyof SlotActuals | "travelers", number | null>> = { tr, lo, fo, ac, travelers: p?.travelers };
+  return all;
+}
+
 function mergePlacement(c: Copies<Placement>, where: string, notify: Notify): Placement | undefined {
   if (sameContent(c.mine, c.theirs) || theirsUnchanged(c)) return c.mine;
   if (sameContent(c.mine, c.base)) return c.theirs;
-  const stops = mergeStops(each(c, (p) => p.stops), where, notify);
-  if (!stops.length) return undefined;
 
+  const stopsOf = each(c, (p) => p.stops);
+  const d = { base: details(c.base), sent: details(c.sent), mine: details(c.mine), theirs: details(c.theirs) };
+  const iChanged = !!c.mine && !sameContent(d.mine, d.base);
+  const theyChanged = !!c.theirs && !theirsUnchanged(d);
+  const trips = each(stopsOf, (x) => [...byTrip(x).keys()]);
+  /** Whether that side took out every trip that was there. */
+  const emptied = (side: "mine" | "theirs") => !!trips.base?.length && !trips.base.some((k) => trips[side]?.includes(k));
+
+  let told: Parameters<Notify>[] = [];
+  const tell: Notify = (...x) => void told.push(x);
+  let { stops, added } = mergeStops(stopsOf, where, tell);
+  // An amount paid or a number of travelers belongs to the trips it was entered
+  // for, so entering one counts as changing them.
+  if (theyChanged && !added.theirs.length && (emptied("mine") || !stops.length)) {
+    told = [];
+    ({ stops, added } = mergeStops(stopsOf, where, tell, true));
+    for (const key of [...PAID.map(([k]) => k), "travelers" as const]) d.mine[key] ??= d.base[key];
+  }
+  const mineGone = iChanged && !added.mine.length && (emptied("theirs") || !stops.length);
+  told.forEach((x) => notify(...x));
+
+  /** `mineGone`: what I entered was for a trip that was removed first. */
+  const pickDetail = (key: keyof typeof d.mine, conflict: (mine: number | undefined) => void) => {
+    const x: Copies<number> = each<ReturnType<typeof details>, number>(d, (v) => v[key] ?? undefined);
+    if (!mineGone) return pick(x, conflict);
+    if (x.mine !== undefined && !sameContent(x.mine, x.base) && !sameContent(x.mine, x.theirs)) conflict(x.mine);
+    return x.theirs;
+  };
+  const lost = (what: string) =>
+    mineGone ? `The trip in ${where} was removed somewhere else, so ${what} wasn't kept.` : changedTwice(`${what[0].toUpperCase()}${what.slice(1)}, ${where},`);
   const actual: SlotActuals = {};
   for (const [key, label] of PAID) {
-    const amount = pick(each(c, (p) => p.actual?.[key] ?? undefined), (mine) =>
-      notify(changedTwice(`What you paid for ${label}, ${where},`), mine)
-    );
+    const amount = pickDetail(key, (mine) => notify(lost(`what you paid for ${label}`), mine));
     if (amount !== undefined) actual[key] = amount;
   }
-  const travelers = pick(each(c, (p) => p.travelers), (n) =>
-    notify(`${changedTwice(`The number of travelers for ${where}`)}${n ? ` Yours was ${n}.` : ""}`)
-  );
+  const travelers = pickDetail("travelers", (mine) => notify(`${lost("the number of travelers")}${mine ? ` Yours was ${mine}.` : ""}`));
+  if (!stops.length) return undefined;
   return { stops, ...(Object.keys(actual).length && { actual }), ...(travelers !== undefined && { travelers }) };
 }
 
@@ -240,16 +283,26 @@ function onCalendarOf(plan: PlanContent, target: PlanContent, extra: Map<string,
   return { ...plan, slots, placements };
 }
 
-function mergeSlot(c: Copies<Slot>, mine: Slot, theirs: Slot, notify: Notify): Slot {
-  const name = slotName(theirs);
-  const when = pick(each(c, (s) => ({ s: s.s, e: s.e })), () => notify(`${changedTwice(`When ${theirs.label} is`)} Yours was ${mine.date}.`));
+function mergeSlot(c: Copies<Slot>, mine: Slot, theirs: Slot, named: (s: Slot) => Slot, notify: Notify): Slot {
+  const name = slotName(named(theirs));
+  const when = pick(each(c, (s) => ({ s: s.s, e: s.e })), () => notify(`${changedTwice(`When ${named(theirs).label} is`)} Yours was ${mine.date}.`));
   const note = pick(each(c, (s) => s.note), (n) => notify(`${changedTwice(`The note on ${name}`)}${n ? ` Yours was "${n}".` : ""}`));
   return {
     ...theirs,
     ...(when && !sameContent(when, { s: theirs.s, e: theirs.e }) && { ...when, date: mine.date }),
-    label: pick(each(c, (s) => s.label), (l) => notify(`${changedTwice(`The name of ${name}`)} Yours was "${l}".`)) ?? theirs.label,
+    label: pick(each(c, (s) => s.label), (l) => notify(`${changedTwice(`The name of ${name}`)}${l ? ` Yours was "${l}".` : ""}`)) ?? theirs.label,
     note,
   };
+}
+
+/** A weekend's automatic name is its number, which changes with the semester
+ * without anybody renaming it: compared as no name at all. */
+const isNumbered = (label: string) => /^Weekend \d+$/.test(label);
+const unnumbered = (s: Slot): Slot => (isNumbered(s.label) ? { ...s, label: "" } : s);
+
+/** Just what the semester's dates produce, nothing of the student's. */
+function isAsGenerated(slot: Slot, semester: PlanContent["semester"]): boolean {
+  return !!semester && !slot.note && generateSlots(semester).some((g) => dates(g) === dates(slot) && unnumbered(g).label === slot.label);
 }
 
 const byDate = (a: Slot, b: Slot) => a.s[0] - b.s[0] || a.s[1] - b.s[1];
@@ -267,15 +320,22 @@ export function mergePlanContent(
   if (raw.base && sameContent(mine, raw.base)) return theirs;
 
   const semester = pick(each(raw, (p) => p.semester), (s) =>
-    notify(`${changedTwice("The semester")}${s ? ` Yours was ${s.start} to ${s.end}.` : ""}`)
+    notify(
+      `${changedTwice("The semester")}${s ? ` Yours was ${s.start} to ${s.end}, with ${s.breaks.map((b) => `${b.label} (${b.start} to ${b.end})`).join(", ") || "no breaks"}.` : ""}`
+    )
   );
   const extra = new Map<string, string>();
   const calendar = sameContent(semester, theirs.semester) ? theirs : mine;
   const c = each(raw, (p) => onCalendarOf(p, calendar, extra));
 
-  const slotsById = each(c, (p) => new Map((p.slots ?? []).map((s) => [s.id, s])));
+  const slotsById = each(c, (p) => new Map((p.slots ?? []).map((s) => [s.id, unnumbered(s)])));
   const slotIds = mergedKeys(each(slotsById, (m) => m.keys()));
-  const slotIn = (id: string) => slotsById.theirs?.get(id) ?? slotsById.mine?.get(id);
+  const [other, otherSemester] = calendar === theirs ? [c.mine, mine.semester] : [c.theirs, theirs.semester];
+  const find = (p: PlanContent | undefined, id: string) => p?.slots?.find((s) => s.id === id);
+  /** With its number back, as the calendar being kept counts it. */
+  const named = (s: Slot): Slot =>
+    s.label ? s : { ...s, label: [calendar, other].map((p) => find(p, s.id)?.label).find((l) => l && isNumbered(l)) ?? "Weekend" };
+  const slotIn = (id: string) => find(calendar, id) ?? find(other, id);
 
   const placements: Placements = {};
   for (const id of mergedKeys(each(c, (p) => Object.keys(p.placements)))) {
@@ -291,27 +351,41 @@ export function mergePlanContent(
   }
 
   const slots: Slot[] = [];
+  const automatic = semester ? generateSlots(semester) : [];
   const restored = new Set<string>();
   for (const id of slotIds) {
     const s = each(slotsById, (m) => m.get(id));
     if (s.mine && s.theirs) {
-      slots.push(mergeSlot(s, s.mine, s.theirs, notify));
+      slots.push(named(mergeSlot(s, s.mine, s.theirs, named, notify)));
       continue;
     }
-    const either = (s.mine ?? s.theirs)!;
+    const either = named((s.mine ?? s.theirs)!);
+    // not deleted after all, on whichever dates it was deleted
+    const keep = (x: Slot) => {
+      slots.push(named(x));
+      // an id can outlive the number it was made from
+      const asGenerated = automatic.find((g) => g.id === id && g.label === either.label);
+      for (const v of [s.base, s.sent, asGenerated, x]) if (v) restored.add(dates(v));
+    };
     const hasTrip = !!placements[id]?.stops.length;
-    // a weekend outside the semester's dates only stays if there's a trip in it
-    if (extra.has(id) && !hasTrip) continue;
+    // a weekend outside the semester's dates only stays for a trip, or for
+    // something the other side entered without knowing the dates would change
+    if (extra.has(id) && !hasTrip) {
+      const x = calendar === theirs ? s.mine : s.theirs;
+      if (!x || sameContent(x, s.base) || isAsGenerated(x, otherSemester)) continue;
+      keep(x);
+      notify(`${slotName(either)} isn't in the new semester dates, but something was changed on it, so it was kept.`);
+      continue;
+    }
     const kept = pick(s, (m) => {
       if (m && hasTrip) return; // put back below
-      if (m) notify(`${slotName(m)} was deleted somewhere else, so your changes to it weren't kept.${m.note ? ` Your note was "${m.note}".` : ""}`);
+      if (m) notify(`${slotName(either)} was deleted somewhere else, so your changes to it weren't kept.${m.note ? ` Your note was "${m.note}".` : ""}`);
       else notify(`You deleted ${slotName(either)}, but it was changed somewhere else, so it was kept.`);
     });
-    if (kept) slots.push(kept);
+    if (kept) keep(kept);
     else if (hasTrip) {
       // never leave a trip on a weekend nobody can see
-      slots.push(either);
-      restored.add(dates(either));
+      keep(either);
       notify(`${slotName(either)} was taken off the calendar in one place but has a trip from another, so it was kept.`);
     }
   }

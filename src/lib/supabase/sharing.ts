@@ -1,13 +1,14 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Plan } from "@/lib/store/plan";
 import { generateSlots, planWithoutStPatricks } from "@/lib/calc/semester";
-import { fetchVisibleNames, personLabel } from "./profiles";
+import { fetchVisibleNames } from "./profiles";
 import { placementsWithActivityIds } from "@/lib/calc/activities";
 import { planFields } from "@/lib/planMerge";
+import { readPlanData } from "@/lib/readPlanData";
 
 export interface PlanRow {
   id: string;
-  user_id: string;
+  user_id: string | null; // empty when a link is opened signed out
   name: string;
   data: Omit<
     Plan,
@@ -21,13 +22,18 @@ export interface PlanRow {
   updated_at: string;
 }
 
+/** Throws if the plan's data can't be read (see readPlanData): then leave both
+ * copies of it alone. */
 export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
+  const data = readPlanData(row.data);
   // Phase 25: drop the old automatic St. Patrick's window from a synced copy
   // too, or a remote version winning the merge would bring it back.
   return planWithoutStPatricks({
+    ...data,
+    // after the contents, so these always come from the row itself
     id: row.id,
     name: row.name,
-    ...row.data,
+    readOnly: undefined,
     // Backfill for a row synced before `slots`/`deletedAutoSlots` were part
     // of the sync payload (see planToInsertRow/AuthSync's savePlanData call)
     // -- without this, a plan round-tripped through a legacy row comes back
@@ -36,18 +42,17 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
     // any manual weekend deletions made before this fix shipped (never
     // captured server-side), but a full edge-to-edge weekend list is far
     // better than a blank one.
-    slots: row.data.slots ?? (row.data.semester ? generateSlots(row.data.semester) : []),
+    slots: data.slots ?? (data.semester ? generateSlots(data.semester) : []),
     // Phase 26: a row synced before activity ids stores picks as booleans by
     // list position -- convert them, or a remote copy winning a merge would
     // bring the old shape back.
-    placements: placementsWithActivityIds(row.data.placements),
-    ownerId: row.user_id,
+    placements: placementsWithActivityIds(data.placements),
+    ownerId: row.user_id ?? undefined,
     shareViewToken: row.share_view_token,
     shareCollabToken: row.share_collab_token,
     collaboratorIds: row.collaborator_ids ?? [],
-    lastEditedBy: row.last_edited_by
-      ? personLabel(row.last_edited_by, names, { ownerId: row.user_id, collaboratorIds: row.collaborator_ids })
-      : null,
+    // edited, but by someone this viewer has no name for: "a friend"
+    lastEditedBy: row.last_edited_at ? (names.get(row.last_edited_by ?? "") ?? "a friend") : null,
     lastEditedAt: row.last_edited_at ? new Date(row.last_edited_at).getTime() : null,
   });
 }
@@ -86,7 +91,12 @@ async function planFromReply(
   }
   const row = (data as PlanRow[] | null)?.[0];
   if (!row) return null;
-  return rowToPlanWithNames(supabase, row);
+  try {
+    return await rowToPlanWithNames(supabase, row);
+  } catch (e) {
+    console.error(`${fn} returned a plan that can't be read`, e);
+    return null;
+  }
 }
 
 const callPlanRpc = async (supabase: SupabaseClient, fn: string, args: Record<string, unknown>) =>
@@ -106,6 +116,13 @@ export const disableCollabShare = (supabase: SupabaseClient, planId: string) =>
 
 export const getSharedPlan = (supabase: SupabaseClient, token: string) =>
   callPlanRpc(supabase, "get_shared_plan", { p_token: token });
+
+/** Whether a link lets people join the plan it opened. Until
+ * 20261228070000_shared_plan_contents.sql has been run, the plan itself says. */
+export async function isEditLink(supabase: SupabaseClient, token: string, plan: Plan): Promise<boolean> {
+  const { data, error } = await supabase.rpc("is_edit_link", { p_token: token });
+  return error ? plan.shareCollabToken === token : data === true;
+}
 
 export const joinPlanAsCollaborator = (supabase: SupabaseClient, token: string) =>
   callPlanRpc(supabase, "join_plan_as_collaborator", { p_token: token });

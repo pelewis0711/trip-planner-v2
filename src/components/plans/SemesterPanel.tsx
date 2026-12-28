@@ -51,7 +51,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
-          These dates decide which weekends this plan has. Trips stay on their dates. You&apos;ll be asked before any trip is moved or removed.
+          These dates decide which weekends this plan has. Trips stay on their dates. You&apos;ll be asked before any trip or note is removed, or a trip gets new dates.
         </p>
         <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm(sem)} />
         <SemesterDatesForm
