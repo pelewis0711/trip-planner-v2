@@ -21,7 +21,7 @@ import {
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import { LEGACY_SLOTS, type Slot, type SlotKind } from "@/data/slots";
 import { sanitizePlacements } from "@/lib/planIO";
-import { mergeServerCopy, planContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
+import { mergeServerCopy, planContent, sameContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
 import { migrateAct, placementsWithActivityIds } from "@/lib/calc/activities";
 
 const isKnownHome = isKnownCity;
@@ -227,8 +227,9 @@ interface PlanStoreState {
   setUserId: (userId: string | null) => void;
   // everything that happens to local plans once the account's own rows have
   // arrived: set another account's plans aside, drop an untouched blank plan if
-  // the account has real ones, merge, and give a first plan its own id
-  mergeAccount: (userId: string, remotePlans: Plan[]) => void;
+  // the account has real ones, merge, and give a first plan its own id.
+  // `unreadable` plans are only mentioned to the student
+  mergeAccount: (userId: string, remotePlans: Plan[], unreadable?: Pick<Plan, "id" | "name">[]) => void;
   // gives a never-saved plan a fresh id everywhere it's referenced; returns the
   // new id (or the same one if the plan is already saved, since that id is the
   // server's)
@@ -348,11 +349,14 @@ function withRenamedPlan(s: PlanRefs, id: string, newId: string): PlanRefs {
 
 /** Merges server copies into local plans, keeping both sides' edits -- but only
  * between two copies of the SAME plan. A never-saved local plan that merely has
- * the same id as an incoming one is moved to a new id, so both survive. */
+ * the same id as an incoming one is moved to a new id, so both survive. With
+ * `onFailure`, a plan that can't be merged is skipped instead of stopping the
+ * rest; without it that throws, so nothing goes on to save over it. */
 function withRemotePlans<S extends PlanRefs & Pick<PlanStoreState, "knownCopies" | "mergeNotices">>(
   state: S,
   remotePlans: Plan[],
-  userId: string | null
+  userId: string | null,
+  onFailure?: (plan: Plan) => void
 ): S {
   let refs: PlanRefs = state;
   const knownCopies = { ...state.knownCopies };
@@ -369,7 +373,15 @@ function withRemotePlans<S extends PlanRefs & Pick<PlanStoreState, "knownCopies"
         (rp.ownerId === userId && (rp.id !== DEFAULT_ID || rp.updated === local.updated));
       if (!samePlan) refs = withRenamedPlan(refs, rp.id, uid());
       else {
-        const merged = mergeServerCopy(local, rp, knownCopies[rp.id], state.pendingSyncIds.includes(rp.id));
+        let merged: ReturnType<typeof mergeServerCopy>;
+        try {
+          merged = mergeServerCopy(local, rp, knownCopies[rp.id], state.pendingSyncIds.includes(rp.id));
+        } catch (e) {
+          if (!onFailure) throw e;
+          console.error("Couldn't merge a saved plan", e);
+          onFailure(rp);
+          continue; // both copies stay as they are
+        }
         next = merged.plan;
         mergeNotices.push(...merged.notices.filter((n) => !mergeNotices.some((m) => sameJson(m, n))));
       }
@@ -902,7 +914,7 @@ export const usePlanStore = create<PlanStoreState>()(
 
       setUserId: (userId) => set({ userId }),
 
-      mergeAccount: (userId, remotePlans) =>
+      mergeAccount: (userId, remotePlans, unreadable = []) =>
         set((state) => {
           let s = withAccount(state, userId);
           const own = remotePlans.filter((p) => p.ownerId === userId).sort(newestFirst);
@@ -922,7 +934,16 @@ export const usePlanStore = create<PlanStoreState>()(
             };
           }
 
-          s = withRemotePlans(s, remotePlans, userId);
+          const skipped = [...unreadable];
+          s = withRemotePlans(s, remotePlans, userId, (p) => skipped.push(p));
+          const news = skipped
+            .map(({ id, name }) => ({
+              planId: id,
+              text: `"${name}" couldn't be read, so it isn't being updated on this device. Nothing in it was changed or deleted.`,
+              unreadable: true as const,
+            }))
+            .filter((x) => !s.mergeNotices.some((m) => sameJson(m, x)));
+          if (news.length) s = { ...s, mergeNotices: [...s.mergeNotices, ...news] };
 
           // Rescue a first plan that could never be saved under the fixed id.
           const first = s.plans[DEFAULT_ID];
@@ -935,7 +956,15 @@ export const usePlanStore = create<PlanStoreState>()(
           return {
             ...s,
             knownCopies: Object.fromEntries(Object.entries(s.knownCopies).filter(([id]) => s.plans[id])),
-            savedUpdated: Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])),
+            savedUpdated: Object.fromEntries([
+              ...remotePlans.map((p) => [p.id, p.updated] as const),
+              // a skipped plan only waits to be saved if it was edited here
+              ...skipped.map(({ id }) => {
+                const local = s.plans[id];
+                const base = s.knownCopies[id]?.base;
+                return [id, local && base && sameContent(planContent(local), base) ? local.updated : -1] as const;
+              }),
+            ]),
             userId,
             lastUserId: userId,
             guestPlanIds: [],

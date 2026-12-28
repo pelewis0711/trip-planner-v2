@@ -4,6 +4,7 @@ import { generateSlots, planWithoutStPatricks } from "@/lib/calc/semester";
 import { fetchVisibleNames, personLabel } from "./profiles";
 import { placementsWithActivityIds } from "@/lib/calc/activities";
 import { planFields } from "@/lib/planMerge";
+import { readPlanData } from "@/lib/readPlanData";
 
 export interface PlanRow {
   id: string;
@@ -21,13 +22,16 @@ export interface PlanRow {
   updated_at: string;
 }
 
+/** Throws if the plan's data can't be read (see readPlanData): then leave both
+ * copies of it alone. */
 export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
+  const data = readPlanData(row.data);
   // Phase 25: drop the old automatic St. Patrick's window from a synced copy
   // too, or a remote version winning the merge would bring it back.
   return planWithoutStPatricks({
     id: row.id,
     name: row.name,
-    ...row.data,
+    ...data,
     // Backfill for a row synced before `slots`/`deletedAutoSlots` were part
     // of the sync payload (see planToInsertRow/AuthSync's savePlanData call)
     // -- without this, a plan round-tripped through a legacy row comes back
@@ -36,11 +40,11 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
     // any manual weekend deletions made before this fix shipped (never
     // captured server-side), but a full edge-to-edge weekend list is far
     // better than a blank one.
-    slots: row.data.slots ?? (row.data.semester ? generateSlots(row.data.semester) : []),
+    slots: data.slots ?? (data.semester ? generateSlots(data.semester) : []),
     // Phase 26: a row synced before activity ids stores picks as booleans by
     // list position -- convert them, or a remote copy winning a merge would
     // bring the old shape back.
-    placements: placementsWithActivityIds(row.data.placements),
+    placements: placementsWithActivityIds(data.placements),
     ownerId: row.user_id,
     shareViewToken: row.share_view_token,
     shareCollabToken: row.share_collab_token,
@@ -86,7 +90,12 @@ async function planFromReply(
   }
   const row = (data as PlanRow[] | null)?.[0];
   if (!row) return null;
-  return rowToPlanWithNames(supabase, row);
+  try {
+    return await rowToPlanWithNames(supabase, row);
+  } catch (e) {
+    console.error(`${fn} returned a plan that can't be read`, e);
+    return null;
+  }
 }
 
 const callPlanRpc = async (supabase: SupabaseClient, fn: string, args: Record<string, unknown>) =>

@@ -973,6 +973,10 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - `src/lib/planMerge.ts` does the merging, three ways: this browser's copy, the account's copy, and `knownCopies` (the account's copy as this browser last knew it, plus a save whose answer never came). Without that third copy a removed trip and a trip someone else added look the same. `knownCopies` is saved with the plans; a persist migration that reshapes plans must reshape it too, in `otherAccounts` as well.
 - A new Plan field goes in `planFields()` AND `mergePlanContent()`. A test fails if one is missed.
 - A change on one side only is kept, removals included. Same thing changed on both sides: different trips in one weekend are both kept; for a single value (budget, nights, a note) the copy saved first stays. A weekend with a trip in it is never dropped.
+- An amount paid or a number of travelers belongs to the weekend's trips: entering one counts as changing the trip when someone else removes it.
+- A weekend that's kept comes off `deletedAutoSlots`, or saving the semester again would remove it. A weekend outside new semester dates stays if someone wrote or changed something on it.
+- **Saved plan data goes through `readPlanData`** (via `rowToPlan`): it fills in missing parts and throws on anything it can't read. An unreadable plan is skipped on its own, mentioned to the student, and never saved over; the other plans keep syncing. A new Plan field needs a line there if code relies on its shape.
+- `planMergeFuzz.test.ts` makes random edits to every field on both sides and fails if one is lost without a message naming it. A new kind of edit goes in its list.
 - Anything not kept, or combined, goes in `mergeNotices`, shown by `MergeNotices.tsx` until dismissed. Never drop an edit without one.
 - Weekend ids (`w5`) are only a count, so when the semester differs weekends are matched by **date**, never by id.
 - Newest `updated` still decides which plans need saving, but no longer which copy wins.
