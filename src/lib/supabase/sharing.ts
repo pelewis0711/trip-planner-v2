@@ -23,9 +23,11 @@ export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
   // Phase 25: drop the old automatic St. Patrick's window from a synced copy
   // too, or a remote version winning the merge would bring it back.
   return planWithoutStPatricks({
+    ...row.data,
+    // after the contents, so these always come from the row itself
     id: row.id,
     name: row.name,
-    ...row.data,
+    readOnly: undefined,
     // Backfill for a row synced before `slots`/`deletedAutoSlots` were part
     // of the sync payload (see planToInsertRow/AuthSync's savePlanData call)
     // -- without this, a plan round-tripped through a legacy row comes back
@@ -114,6 +116,13 @@ export const disableCollabShare = (supabase: SupabaseClient, planId: string) =>
 
 export const getSharedPlan = (supabase: SupabaseClient, token: string) =>
   callPlanRpc(supabase, "get_shared_plan", { p_token: token });
+
+/** Whether a link lets people join the plan it opened. Until
+ * 20261228070000_shared_plan_contents.sql has been run, the plan itself says. */
+export async function isEditLink(supabase: SupabaseClient, token: string, plan: Plan): Promise<boolean> {
+  const { data, error } = await supabase.rpc("is_edit_link", { p_token: token });
+  return error ? plan.shareCollabToken === token : data === true;
+}
 
 export const joinPlanAsCollaborator = (supabase: SupabaseClient, token: string) =>
   callPlanRpc(supabase, "join_plan_as_collaborator", { p_token: token });

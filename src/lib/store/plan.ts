@@ -365,6 +365,15 @@ function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], user
   return { ...state, ...refs };
 }
 
+/** A friend's plan as kept for Compare: the plan, without its sharing setup. */
+const compareCopy = (p: Plan): Plan => ({
+  ...p,
+  readOnly: true,
+  shareViewToken: undefined,
+  shareCollabToken: undefined,
+  collaboratorIds: undefined,
+});
+
 const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
 
 const mayEdit = (p: Plan, userId: string | null) =>
@@ -949,7 +958,7 @@ export const usePlanStore = create<PlanStoreState>()(
           const refs = local && !local.readOnly ? withRenamedPlan(state, plan.id, uid()) : state;
           return {
             ...refs,
-            plans: { ...refs.plans, [plan.id]: { ...plan, readOnly: true } },
+            plans: { ...refs.plans, [plan.id]: compareCopy(plan) },
             guestPlanIds: state.userId ? state.guestPlanIds : [...new Set([...state.guestPlanIds, plan.id])],
           };
         }),
@@ -1008,7 +1017,7 @@ export const usePlanStore = create<PlanStoreState>()(
     }),
     {
       name: "activePlan",
-      version: 5,
+      version: 6,
       partialize: (state) => ({
         plans: state.plans,
         activeId: state.activeId,
@@ -1036,6 +1045,9 @@ export const usePlanStore = create<PlanStoreState>()(
       //
       // version 4 -> 5: lastEditedBy holds a name or role; an address saved
       // there by an earlier version is dropped, in every account's copy.
+      //
+      // version 5 -> 6: plans kept for Compare hold no sharing setup, in every
+      // account's copy. Plans the student can edit are untouched.
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
     }
   )
@@ -1044,15 +1056,18 @@ export const usePlanStore = create<PlanStoreState>()(
 /** The persist migration, exported so tests run exactly what the app runs
  * (Zustand's persist API isn't attached without browser storage). */
 export function migratePersistedPlans(persisted: unknown, version: number): PlanStoreState {
-  return withEditorNames(withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version))));
+  return withTidyPlans(withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version))));
 }
 
-/** The next account load fills the name in again. */
-function withEditorNames(state: PlanStoreState): PlanStoreState {
+function tidyPlan(p: Plan): Plan {
+  const tidy = p?.readOnly ? compareCopy(p) : p;
+  // the next account load fills the name in again
+  return tidy?.lastEditedBy?.includes("@") ? { ...tidy, lastEditedBy: null } : tidy;
+}
+
+function withTidyPlans(state: PlanStoreState): PlanStoreState {
   const clean = (plans: Record<string, Plan>) =>
-    Object.fromEntries(
-      Object.entries(plans ?? {}).map(([id, p]) => [id, p?.lastEditedBy?.includes("@") ? { ...p, lastEditedBy: null } : p])
-    );
+    Object.fromEntries(Object.entries(plans ?? {}).map(([id, p]) => [id, tidyPlan(p)]));
   const next = { ...state, plans: clean(state.plans) };
   if (state.otherAccounts) {
     next.otherAccounts = Object.fromEntries(

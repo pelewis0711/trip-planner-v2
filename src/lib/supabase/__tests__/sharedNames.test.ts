@@ -152,7 +152,7 @@ function namesOnPlans() {
 
   it("a link opens for a signed-out visitor and for a stranger who then joins", async () => {
     const seen = await getSharedPlan(client(null), "view1");
-    expect(seen).toMatchObject({ id: "p1", lastEditedBy: "Collaborator 1" });
+    expect(seen).toMatchObject({ id: "p1", ownerId: OWNER, lastEditedBy: null });
     const joined = await joinPlanAsCollaborator(client(STRANGER), "collab1");
     expect(joined).toMatchObject({ id: "p1", ownerId: OWNER, lastEditedBy: "Collaborator 1" });
     expect(JSON.stringify([seen, joined])).not.toContain("@");
@@ -205,6 +205,6 @@ describe("plans already saved in a browser", () => {
   });
 
   it("runs for saves made by the previous version", () => {
-    expect(readFileSync("src/lib/store/plan.ts", "utf8")).toMatch(/name: "activePlan",\s*version: 5,/);
+    expect(readFileSync("src/lib/store/plan.ts", "utf8")).toMatch(/name: "activePlan",\s*version: 6,/);
   });
 });
