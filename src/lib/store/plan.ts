@@ -70,7 +70,7 @@ export interface Plan {
   shareViewToken?: string | null;
   shareCollabToken?: string | null;
   collaboratorIds?: string[];
-  lastEditedBy?: string | null; // email, for display
+  lastEditedBy?: string | null; // a name or role to show, never an email
   lastEditedAt?: number | null;
 }
 
@@ -338,6 +338,8 @@ const sharingFields = (p: Plan): Partial<Plan> => ({
   shareViewToken: p.shareViewToken,
   shareCollabToken: p.shareCollabToken,
   collaboratorIds: p.collaboratorIds,
+  lastEditedBy: p.lastEditedBy,
+  lastEditedAt: p.lastEditedAt,
 });
 
 /** Merges server copies into local plans, newest edit wins -- but only between
@@ -1006,7 +1008,7 @@ export const usePlanStore = create<PlanStoreState>()(
     }),
     {
       name: "activePlan",
-      version: 4,
+      version: 5,
       partialize: (state) => ({
         plans: state.plans,
         activeId: state.activeId,
@@ -1031,6 +1033,9 @@ export const usePlanStore = create<PlanStoreState>()(
       // version 3 -> 4 (Phase 26): picked activities move from booleans by
       // list position to permanent activity ids. Also runs after the older
       // steps, so it covers every starting version.
+      //
+      // version 4 -> 5: lastEditedBy holds a name or role; an address saved
+      // there by an earlier version is dropped, in every account's copy.
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
     }
   )
@@ -1039,7 +1044,22 @@ export const usePlanStore = create<PlanStoreState>()(
 /** The persist migration, exported so tests run exactly what the app runs
  * (Zustand's persist API isn't attached without browser storage). */
 export function migratePersistedPlans(persisted: unknown, version: number): PlanStoreState {
-  return withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version)));
+  return withEditorNames(withActivityIds(removeAutoStPatricks(migrateToV2(persisted, version))));
+}
+
+/** The next account load fills the name in again. */
+function withEditorNames(state: PlanStoreState): PlanStoreState {
+  const clean = (plans: Record<string, Plan>) =>
+    Object.fromEntries(
+      Object.entries(plans ?? {}).map(([id, p]) => [id, p?.lastEditedBy?.includes("@") ? { ...p, lastEditedBy: null } : p])
+    );
+  const next = { ...state, plans: clean(state.plans) };
+  if (state.otherAccounts) {
+    next.otherAccounts = Object.fromEntries(
+      Object.entries(state.otherAccounts).map(([id, copy]) => [id, { ...copy, plans: clean(copy.plans) }])
+    );
+  }
+  return next;
 }
 
 function withActivityIds(state: PlanStoreState): PlanStoreState {

@@ -1,6 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { DEFAULT_ID, plansToSave, usePlanStore, type Plan } from "@/lib/store/plan";
-import { fetchProfileEmails } from "./profiles";
+import { fetchVisibleNames } from "./profiles";
 import { planData, planToInsertRow, rowToPlan, savePlanData, type PlanRow } from "./sharing";
 
 // Copies plans between this browser and the account. AuthSync decides WHEN
@@ -132,13 +132,10 @@ export function createPlanSync(supabase: SupabaseClient, stillSignedIn: (userId:
       return false;
     }
     const rows = [...(owned.data ?? []), ...(collaborated.data ?? [])] as PlanRow[];
-    const emails = await fetchProfileEmails(
-      supabase,
-      rows.flatMap((r) => [r.user_id, r.last_edited_by, ...(r.collaborator_ids ?? [])].filter((x): x is string => !!x))
-    );
+    const names = await fetchVisibleNames(supabase, rows.map((r) => r.last_edited_by), userId);
     if (!stillSignedIn(userId)) return false;
     toDelete.clear();
-    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, emails)));
+    usePlanStore.getState().mergeAccount(userId, rows.map((row) => rowToPlan(row, names)));
     await saveNow();
     return true;
   }

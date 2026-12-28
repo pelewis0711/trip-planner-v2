@@ -1,7 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Plan } from "@/lib/store/plan";
 import { generateSlots, planWithoutStPatricks } from "@/lib/calc/semester";
-import { fetchProfileEmails } from "./profiles";
+import { fetchVisibleNames, personLabel } from "./profiles";
 import { placementsWithActivityIds } from "@/lib/calc/activities";
 
 export interface PlanRow {
@@ -19,7 +19,7 @@ export interface PlanRow {
   last_edited_at: string | null;
 }
 
-export function rowToPlan(row: PlanRow, emails: Map<string, string>): Plan {
+export function rowToPlan(row: PlanRow, names: Map<string, string>): Plan {
   // Phase 25: drop the old automatic St. Patrick's window from a synced copy
   // too, or a remote version winning the merge would bring it back.
   return planWithoutStPatricks({
@@ -43,19 +43,16 @@ export function rowToPlan(row: PlanRow, emails: Map<string, string>): Plan {
     shareViewToken: row.share_view_token,
     shareCollabToken: row.share_collab_token,
     collaboratorIds: row.collaborator_ids ?? [],
-    lastEditedBy: row.last_edited_by ? (emails.get(row.last_edited_by) ?? null) : null,
+    lastEditedBy: row.last_edited_by
+      ? personLabel(row.last_edited_by, names, { ownerId: row.user_id, collaboratorIds: row.collaborator_ids })
+      : null,
     lastEditedAt: row.last_edited_at ? new Date(row.last_edited_at).getTime() : null,
   });
 }
 
-/** Resolves the emails a PlanRow needs (owner, collaborators, last editor)
- * and converts it to a Plan in one step. */
-export async function rowToPlanWithEmails(supabase: SupabaseClient, row: PlanRow): Promise<Plan> {
-  const ids = [row.user_id, row.last_edited_by, ...(row.collaborator_ids ?? [])].filter(
-    (x): x is string => !!x
-  );
-  const emails = await fetchProfileEmails(supabase, ids);
-  return rowToPlan(row, emails);
+/** Looks up the last editor's name and converts a PlanRow to a Plan in one step. */
+async function rowToPlanWithNames(supabase: SupabaseClient, row: PlanRow): Promise<Plan> {
+  return rowToPlan(row, await fetchVisibleNames(supabase, [row.last_edited_by]));
 }
 
 /** The part of a plan stored in its row's `data`. Used for both creating and
@@ -100,7 +97,7 @@ async function callPlanRpc(
   }
   const row = (data as PlanRow[] | null)?.[0];
   if (!row) return null;
-  return rowToPlanWithEmails(supabase, row);
+  return rowToPlanWithNames(supabase, row);
 }
 
 export const enableViewShare = (supabase: SupabaseClient, planId: string) =>

@@ -129,7 +129,7 @@ export default function PlanCard({
       {(plan.readOnly || isCollaboration) && (
         <p className="mt-1 text-xs text-muted">
           {plan.readOnly ? "A friend's plan, view only" : "Shared with you to edit"}
-          {plan.lastEditedBy && `. Last edited by ${plan.lastEditedBy}`}
+          {plan.lastEditedBy && `. Last edited: ${plan.lastEditedBy}`}
           {plan.lastEditedBy && plan.lastEditedAt ? `, ${new Date(plan.lastEditedAt).toLocaleDateString()}` : ""}
         </p>
       )}

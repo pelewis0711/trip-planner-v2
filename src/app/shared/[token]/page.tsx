@@ -4,7 +4,7 @@ import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { getSharedPlan, joinPlanAsCollaborator } from "@/lib/supabase/sharing";
-import { fetchSharedOwnerEmail } from "@/lib/supabase/profiles";
+import { fetchVisibleNames } from "@/lib/supabase/profiles";
 import { usePlanStore, type Plan } from "@/lib/store/plan";
 import { useAuthStore } from "@/lib/store/auth";
 import { planGrandTotals, planSlotSummary } from "@/lib/planTotals";
@@ -20,7 +20,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
   const money = (n: number) => formatMoney(n, currency);
 
   const [plan, setPlan] = useState<Plan | null>(null);
-  const [ownerEmail, setOwnerEmail] = useState<string | null>(null);
+  const [ownerName, setOwnerName] = useState<string | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "not-found">("loading");
   const [joining, setJoining] = useState(false);
 
@@ -34,13 +34,9 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
         return;
       }
       setPlan(p);
-      // Not fetchProfileEmails: since 0009_lock_down_profiles.sql the `profiles`
-      // policy hides the owner from a visitor who hasn't joined this plan yet,
-      // which is exactly who this page is for. The token-scoped RPC returns just
-      // the owner's email for this one plan instead.
       if (p.ownerId) {
-        const email = await fetchSharedOwnerEmail(supabase, token);
-        if (!cancelled) setOwnerEmail(email);
+        const names = await fetchVisibleNames(supabase, [p.ownerId]);
+        if (!cancelled) setOwnerName(names.get(p.ownerId) ?? null);
       }
       setStatus("ready");
     });
@@ -55,6 +51,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
   }
 
   const isCollabLink = plan.shareCollabToken === token;
+  const sharedBy = user && user.id === plan.ownerId ? "you" : (ownerName ?? "the plan owner");
   const g = planGrandTotals(plan);
   const slots = getSlotsForPlan(plan).filter((s) => plan.placements[s.id]?.stops.length);
 
@@ -90,7 +87,7 @@ export default function SharedPlanPage({ params }: { params: Promise<{ token: st
       <div className="rounded-card border border-border bg-surface p-5">
         <h1 className="font-heading text-2xl font-semibold text-ink">{plan.name}</h1>
         <p className="mt-0.5 text-sm text-muted">
-          {[ownerEmail && `Shared by ${ownerEmail}`, plan.home && `from ${plan.home}`, isCollabLink ? "you can edit" : "view only"].filter(Boolean).join(" · ")}
+          {[`Shared by ${sharedBy}`, plan.home && `from ${plan.home}`, isCollabLink ? "you can edit" : "view only"].filter(Boolean).join(" · ")}
         </p>
 
         <p className="mt-3 text-xl font-semibold text-ink tabular-nums">
