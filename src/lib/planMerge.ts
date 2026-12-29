@@ -309,6 +309,36 @@ function asGeneratedBy(semester: PlanContent["semester"]): (slot: Slot) => boole
   return (slot) => !!semester && !slot.note && (made.has(`${dates(slot)} ${unnumbered(slot).label}`) || isBeyond(slot, semester, all));
 }
 
+/** A trip with what's entered for its weekend, as one copy has it. */
+function tripIn(p: Placement | undefined, key: string) {
+  const stop = byTrip(p?.stops ?? []).get(key);
+  return stop && { stop, ...details(p) };
+}
+
+/** Trips in `slot` that one copy has on other dates, by those dates. Left out
+ * are the ones whoever set the new dates could already see there. */
+function movedTrips(c: Copies<PlanContent>, slot: Slot, merged: Placement | undefined): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  const final = byTrip(merged?.stops ?? []);
+  const on = (p: PlanContent | undefined) => p?.slots?.find((s) => s.id === slot.id);
+  for (const side of [c.mine, c.theirs]) {
+    const was = on(side);
+    if (!was || dates(was) === dates(slot)) continue;
+    const base = on(c.base);
+    const iMovedIt = side === c.mine && !!base && dates(base) !== dates(was);
+    for (const [key, stop] of byTrip(side!.placements[slot.id]?.stops ?? [])) {
+      if (!final.has(key)) continue;
+      const [had, before, sent, saved] = [side, c.base, c.sent, c.theirs].map((p) => tripIn(p?.placements[slot.id], key));
+      // `sent` and saved: my own save arrived, so it could be seen
+      const seen = sameContent(had, before) || (sameContent(had, sent) && sameContent(saved, sent));
+      if (seen && !iMovedIt) continue;
+      const names = out.get(was.date) ?? [];
+      out.set(was.date, names.includes(tripName(stop.tripId)) ? names : [...names, tripName(stop.tripId)]);
+    }
+  }
+  return out;
+}
+
 const byDate = (a: Slot, b: Slot) => a.s[0] - b.s[0] || a.s[1] - b.s[1];
 
 /** `base` undefined means nobody knows what the two copies started from: then
@@ -346,14 +376,7 @@ export function mergePlanContent(
   const placements: Placements = {};
   for (const id of mergedKeys(each(c, (p) => Object.keys(p.placements)))) {
     const p = mergePlacement(each(c, (x) => x.placements[id]), slotName(slotIn(id)), notify);
-    if (!p) continue;
-    placements[id] = p;
-    // a break whose dates one side edited takes the other side's trip along
-    const other = calendar === theirs ? c.mine : c.theirs;
-    const [now, was] = [calendar, other].map((x) => x?.slots?.find((s) => s.id === id));
-    if (now && was && other !== calendar && dates(now) !== dates(was) && !sameContent(other?.placements[id], c.base?.placements[id])) {
-      notify(`${now.label} was changed from ${was.date} to ${now.date}, and the trip in it moved along. Check your bookings.`);
-    }
+    if (p) placements[id] = p;
   }
 
   const slots: Slot[] = [];
@@ -393,6 +416,11 @@ export function mergePlanContent(
       // never leave a trip on a weekend nobody can see
       keep(either);
       notify(`${slotName(either)} was taken off the calendar in one place but has a trip from another, so it was kept.`);
+    }
+  }
+  for (const slot of slots) {
+    for (const [from, trips] of movedTrips(c, slot, placements[slot.id])) {
+      notify(`${trips.join(" and ")} (${slot.label}) moved from ${from} to ${slot.date}. Check your bookings.`);
     }
   }
   const kept = new Set(slots.map((s) => s.id));

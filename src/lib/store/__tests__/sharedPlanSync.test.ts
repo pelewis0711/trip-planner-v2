@@ -332,6 +332,60 @@ describe.each([["after the SQL has been run", true], ["before the SQL has been r
     await settles();
   });
 
+  describe.each(["a friend", "my other device"])("new dates for a weekend, and its trip changed by %s", (who) => {
+    let other: Browser;
+    beforeEach(async () => {
+      other = who === "a friend" ? b : browser(A);
+      if (other !== b) await other.open();
+    });
+    // what editing a weekend's dates on the Calendar page does
+    const redate = (id: string) => () => store().updateSlotDates(id, [4, 17], [4, 18]);
+    // adding a trip, dragged onto the weekend or picked, changing one, paying for one
+    const changes: [string, string, string, () => void][] = [
+      ["adds a trip", "w3", "Rome", add("w3", "rome")],
+      ["changes a trip", "w1", "Vienna", () => store().updateStop("w1", 0, { nights: 3 })],
+      ["enters an amount paid", "w1", "Vienna", () => store().setActual("w1", "tr", 120)],
+    ];
+    const toldOf = (id: string, trip: string, was: string) => [`${trip} (${slot(a.plan(), id)!.label}) moved from ${was} to Apr 17–18. Check your bookings.`];
+
+    it.each(changes)("%s, saved before the new dates: whoever saves the dates is told", async (_, id, trip, change) => {
+      const was = slot(a.plan(), id)!.date;
+      await other.editAndSave(change);
+      await a.editAndSave(redate(id));
+      expect(notices(a)).toEqual(toldOf(id, trip, was));
+      const s = await saved();
+      expect([slot(s, id)!.date, trips(s, id)]).toEqual(["Apr 17–18", [trip.toLowerCase()]]);
+      await other.open();
+      expect(notices(other)).toEqual([]);
+    });
+
+    it.each(changes)("%s, saved after the new dates: whoever saves the trip is told", async (_, id, trip, change) => {
+      const was = slot(a.plan(), id)!.date;
+      await a.editAndSave(redate(id));
+      await other.editAndSave(change);
+      expect(notices(other)).toEqual(toldOf(id, trip, was));
+      expect(slot(await saved(), id)!.date).toBe("Apr 17–18");
+      await a.open();
+      expect(notices(a)).toEqual([]);
+    });
+
+    it("moving a weekend whose trip you could already see says nothing", async () => {
+      await other.editAndSave(add("w3", "rome"));
+      await a.open();
+      await other.editAndSave(() => store().setBudget(900));
+      await a.editAndSave(redate("w3"));
+      await other.open();
+      expect([notices(a), notices(other)]).toEqual([[], []]);
+    });
+
+    it("moving a weekend and changing its trip yourself says nothing", async () => {
+      await other.editAndSave(() => store().setBudget(900));
+      await a.editAndSave(() => (redate("w1")(), store().updateStop("w1", 0, { nights: 3 })));
+      await other.open();
+      expect([notices(a), notices(other)]).toEqual([[], []]);
+    });
+  });
+
   it("a trip isn't moved when a friend on the older version renumbers the weekends", async () => {
     const semester = { ...DEFAULT_SEMESTER, start: "2027-02-02" };
     const old = { ...(await saved()), name: undefined, semester, slots: generateSlots(semester), placements: {}, updated: Date.now() + 5 };

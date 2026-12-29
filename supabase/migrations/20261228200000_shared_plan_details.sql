@@ -1,4 +1,6 @@
 -- Shared plan details, and group invite links.
+-- Run 20261228070000_shared_plan_contents.sql first, if it hasn't been run yet.
+--
 -- Run once in the Supabase dashboard's SQL Editor. Safe to run twice. Changes no
 -- saved data: every plan, link, group and member stays as it is.
 --
