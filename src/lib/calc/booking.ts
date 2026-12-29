@@ -1,6 +1,7 @@
 // Direct port of v1's booking-link builders (reference-v1-app.html:1580-1639).
 import type { Slot } from "@/data/slots";
 import { nice } from "./dates";
+import { searchCity } from "./searchCity";
 
 const enc = encodeURIComponent;
 
@@ -18,38 +19,38 @@ export function timingTip(s: Slot): string {
 
 export function googleFlightsUrl(from: string, to: string, date?: Date | null): string {
   return `https://www.google.com/travel/flights?q=${enc(
-    "Flights from " + from + " to " + to + (date ? " on " + nice(date) : "")
+    "Flights from " + searchCity(from) + " to " + searchCity(to) + (date ? " on " + nice(date) : "")
   )}`;
 }
 
 // Phase 8: guest count defaults to 1 (matches pre-Phase-8 links exactly for
 // solo travelers) so every existing call site keeps working unchanged.
 export function hostelworldUrl(city: string, checkIn: string, checkOut: string, guests = 1): string {
-  return `https://www.hostelworld.com/search?search_keywords=${enc(city)}&from=${checkIn}&to=${checkOut}&number_of_guests=${guests}`;
+  return `https://www.hostelworld.com/search?search_keywords=${enc(searchCity(city))}&from=${checkIn}&to=${checkOut}&number_of_guests=${guests}`;
 }
 
 export function bookingComUrl(city: string, checkIn: string, checkOut: string, guests = 1, rooms?: number): string {
-  return `https://www.booking.com/searchresults.html?ss=${enc(city)}&checkin=${checkIn}&checkout=${checkOut}&group_adults=${guests}${rooms ? `&no_rooms=${rooms}` : ""}`;
+  return `https://www.booking.com/searchresults.html?ss=${enc(searchCity(city))}&checkin=${checkIn}&checkout=${checkOut}&group_adults=${guests}${rooms ? `&no_rooms=${rooms}` : ""}`;
 }
 
 export function airbnbUrl(city: string, checkIn: string, checkOut: string, guests = 1): string {
-  return `https://www.airbnb.com/s/${enc(city)}/homes?checkin=${checkIn}&checkout=${checkOut}&adults=${guests}`;
+  return `https://www.airbnb.com/s/${enc(searchCity(city))}/homes?checkin=${checkIn}&checkout=${checkOut}&adults=${guests}`;
 }
 
 export function getYourGuideUrl(query: string): string {
-  return `https://www.getyourguide.com/s/?q=${enc(query)}`;
+  return `https://www.getyourguide.com/s/?q=${enc(searchCity(query))}`;
 }
 
 export function viatorUrl(city: string): string {
-  return `https://www.viator.com/search/${enc(city)}`;
+  return `https://www.viator.com/search/${enc(searchCity(city))}`;
 }
 
 export function tiqetsUrl(query: string): string {
-  return `https://www.tiqets.com/en/search/?q=${enc(query)}`;
+  return `https://www.tiqets.com/en/search/?q=${enc(searchCity(query))}`;
 }
 
 export function mapsBestDishUrl(dish: string, city: string): string {
-  return `https://www.google.com/maps/search/${enc("best " + dish + " " + city)}`;
+  return `https://www.google.com/maps/search/${enc("best " + dish + " " + searchCity(city))}`;
 }
 
 export const STATIC_LINKS = {

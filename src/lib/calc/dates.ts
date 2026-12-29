@@ -17,6 +17,17 @@ export function slotSpanDays(s: Slot): number {
   return Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
 }
 
+/** Nights still free in a slot: a three-day weekend holds two. */
+export function nightsLeft(slot: Slot, stops: Stop[]): number {
+  const used = stops.reduce((n, st) => n + (st.nights || 0), 0);
+  return Math.max(0, slotSpanDays(slot) - 1 - used);
+}
+
+/** "Fri, Mar 5": a travel or stay date with its weekday. */
+export function niceDay(d: Date): string {
+  return `${d.toLocaleDateString("en-US", { weekday: "short" })}, ${nice(d)}`;
+}
+
 export interface StopDates {
   in: Date;
   out: Date;

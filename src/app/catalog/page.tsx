@@ -52,7 +52,7 @@ export default function CatalogPage() {
 function Catalog() {
   const params = useSearchParams();
   const ready = usePlanReady();
-  const { home, semester } = useActivePlan();
+  const { home, bag, semester, defaultTravelers } = useActivePlan();
   const currency = usePlanStore((s) => s.defaultCurrency);
   const [filters, setFilters] = useState(() => filtersFromParams(params, GROUPS));
   const [query, setQuery] = useState(() => params.get("q") ?? "");
@@ -74,7 +74,7 @@ function Catalog() {
   // Descriptions are matched too, so load them once a search is long enough
   // to look inside activities, or the Activities view is open.
   const descriptions = useActivityDescriptions(view === "activities" || query.trim().length >= MIN_ACTIVITY_QUERY);
-  const ctx = useMemo(() => makeCtx(home), [home]);
+  const ctx = useMemo(() => makeCtx(home, bag), [home, bag]);
   const homeCoord = useMemo<[number, number]>(() => {
     // [0, 0] for an unresolved home -- never a guessed city.
     const r = resolveHome(home);
@@ -91,7 +91,7 @@ function Catalog() {
     () => TRIPS.filter((t) => tripMatches(t, filters, "", homeCoord, coordsOf)),
     [filters, homeCoord]
   );
-  const priceRange = (t: Trip) => tripPriceRange(t, ctx);
+  const priceRange = (t: Trip) => tripPriceRange(t, ctx, { travelers: defaultTravelers ?? 1 });
 
   const toggle = (key: FilterKey, val: string) => {
     setLimit(PAGE);
@@ -195,7 +195,7 @@ function Catalog() {
         </>
       )}
 
-      {openTrip && <TripDetailSheet key={openTrip.id} trip={openTrip} {...priceRange(openTrip)} onClose={() => setOpenId(null)} />}
+      {openTrip && <TripDetailSheet key={openTrip.id} trip={openTrip} onClose={() => setOpenId(null)} />}
     </div>
   );
 }

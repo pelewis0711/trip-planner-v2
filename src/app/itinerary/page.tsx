@@ -21,7 +21,6 @@ import PageHeader from "@/components/ui/PageHeader";
 import PageSkeleton from "@/components/ui/PageSkeleton";
 import Stepper from "@/components/ui/Stepper";
 
-const EURAIL = 296;
 
 export default function ItineraryPage() {
   const ready = usePlanReady();
@@ -68,7 +67,6 @@ export default function ItineraryPage() {
   const schDays = schengenDays(placements, home, ctx.tripOf);
   const schStatus = schengenStatus(schDays);
   const buffer = g.total * 0.12;
-  const eurail = studyingInEurope ? EURAIL : 0;
   const left = budget !== null ? budget - bt.blend : null;
 
   return (
@@ -107,10 +105,10 @@ export default function ItineraryPage() {
           <div className="space-y-1.5 border-t border-border pt-4 text-sm lg:border-t-0 lg:border-l lg:pt-0 lg:pl-10">
             <Line label="Trips" value={money(g.total)} />
             <Line label="12% buffer" value={money(buffer)} />
-            {eurail > 0 && <Line label="Eurail youth pass (optional)" value={money(eurail)} />}
+            {studyingInEurope && <p className="text-muted">Rail pass (optional, not included)</p>}
             <div className="flex justify-between gap-4 border-t border-border pt-1.5 font-semibold text-ink">
               <span>Set aside</span>
-              <span className="tabular-nums">{money(g.total + eurail + buffer)}</span>
+              <span className="tabular-nums">{money(g.total + buffer)}</span>
             </div>
             <p className="text-xs text-muted">Not included: everyday living costs{home ? ` in ${home}` : ""}.</p>
             {studyingInEurope && (

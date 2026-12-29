@@ -9,7 +9,7 @@
 import type { Plan } from "@/lib/store/plan";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
 import type { Slot, SlotKind } from "@/data/slots";
-import { fmtMonthDay, isCalendarDate, type CustomBreak, type SemesterConfig } from "@/lib/calc/semester";
+import { fmtMonthDay, isCalendarDate, isLeaveDay, type CustomBreak, type SemesterConfig } from "@/lib/calc/semester";
 import { migrateAct } from "@/lib/calc/activities";
 
 export function downloadPlanJson(plan: Plan) {
@@ -133,7 +133,7 @@ function sanitizeSemester(v: unknown): SemesterConfig | undefined {
     if (!isId(b.id) || !isCalendarDate(b.start) || !isCalendarDate(b.end) || b.start > b.end || !isKind(b.kind) || b.kind === "weekend") continue;
     breaks.push({ id: b.id, label: String(b.label ?? "").slice(0, 200), start: b.start, end: b.end, kind: b.kind });
   }
-  return { start: v.start, end: v.end, breaks };
+  return { start: v.start, end: v.end, breaks, ...(isLeaveDay(v.leaveDay) ? { leaveDay: v.leaveDay } : {}) };
 }
 
 /** A plan file's own calendar. Placements only name a weekend by id, so without

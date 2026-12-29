@@ -1,0 +1,127 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeEach, describe, expect, it } from "vitest";
+import TripDetailSheet from "@/components/TripDetailSheet";
+import { TRIPS } from "@/data/trips";
+import { bookingComUrl, googleFlightsUrl } from "@/lib/calc/booking";
+import { makeCtx } from "@/lib/calc/context";
+import { blendedTotals, slotCosts } from "@/lib/calc/costs";
+import { iso, legDateFor, stopDates } from "@/lib/calc/dates";
+import { formatMoney } from "@/lib/calc/currency";
+import { generateSlots, type LeaveDay, type SemesterConfig } from "@/lib/calc/semester";
+import { backLate, cutNotice } from "@/lib/calc/warnings";
+import { migratePersistedPlans, usePlanStore } from "@/lib/store/plan";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const initial = usePlanStore.getInitialState();
+const store = () => usePlanStore.getState();
+const plan = () => store().plans[store().activeId];
+const semester = (leaveDay?: LeaveDay): SemesterConfig => ({
+  start: "2027-01-25",
+  end: "2027-05-23",
+  breaks: [{ id: "b", label: "MIDTERM", start: "2027-03-29", end: "2027-04-02", kind: "break" }],
+  ...(leaveDay ? { leaveDay } : {}),
+});
+const start = (leaveDay?: LeaveDay) => {
+  usePlanStore.setState(initial, true);
+  store().setOnboardingDefaults("Prague", semester(leaveDay), true, "USD");
+};
+const weekend = (month: number, day: number) => plan().slots!.find((s) => s.e[0] === month && s.e[1] === day)!;
+
+beforeEach(() => start("fri"));
+
+describe("weekend days", () => {
+  it.each([["thu", 4], ["fri", 5], ["sat", 6]] as const)("%s weekends start that day and end Sunday", (day, weekday) => {
+    const first = generateSlots(semester(day))[0];
+    expect(new Date(2027, first.s[0] - 1, first.s[1]).getDay()).toBe(weekday);
+    expect(new Date(2027, first.e[0] - 1, first.e[1]).getDay()).toBe(0);
+  });
+
+  it.each(["thu", "fri", "sat"] as const)("%s: a Monday to Friday break leaves no free day off the calendar", (day) => {
+    const slots = generateSlots(semester(day));
+    const free = day === "thu" ? [4, 5, 6, 0] : day === "fri" ? [5, 6, 0] : [6, 0];
+    const missing: string[] = [];
+    for (let d = new Date(2027, 0, 25); d <= new Date(2027, 4, 14); d.setDate(d.getDate() + 1)) {
+      if (!free.includes(d.getDay())) continue;
+      const covered = slots.some((s) => new Date(2027, s.s[0] - 1, s.s[1]) <= d && d <= new Date(2027, s.e[0] - 1, s.e[1]));
+      if (!covered) missing.push(iso(d));
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it("new trips take the nights left, and say when they run long", () => {
+    const slot = weekend(2, 28); // Fri Feb 26 to Sun Feb 28
+    store().addStop(slot.id, "rome");
+    expect(plan().placements[slot.id].stops[0].nights).toBe(2);
+    expect(backLate(slot, plan().placements[slot.id].stops)).toBeNull();
+    expect(cutNotice("Rome", 3, 2, slot)).toBe("Rome is usually 3 nights. This weekend fits 2.");
+    store().addStop(slot.id, "vienna");
+    expect(plan().placements[slot.id].stops[1].nights).toBe(0);
+    start("sat");
+    const short = weekend(2, 28);
+    store().addStop(short.id, "vienna");
+    store().updateStop(short.id, 0, { nights: 2 });
+    expect(backLate(short, plan().placements[short.id].stops)).toBe("Gets you back Monday, Mar 1.");
+  });
+
+  it("Berlin from Prague on a normal weekend comes home Sunday in every link", () => {
+    const slot = weekend(2, 28);
+    store().addStop(slot.id, "berlin");
+    const stops = plan().placements[slot.id].stops;
+    const sd = stopDates(slot, stops);
+    expect(iso(sd[0].in)).toBe("2027-02-26");
+    expect(iso(sd[0].out)).toBe("2027-02-28");
+    const back = legDateFor(sd, 1, 2, 1);
+    expect(googleFlightsUrl("Berlin", "Prague", back)).toContain(encodeURIComponent("Feb 28"));
+    expect(bookingComUrl("Berlin", iso(sd[0].in), iso(sd[0].out))).toContain("checkout=2027-02-28");
+  });
+});
+
+describe("a plan made before this release", () => {
+  const totals = () => blendedTotals(plan().placements, makeCtx(plan().home, plan().bag), plan().defaultTravelers);
+  const snapshot = () => structuredClone({ slots: plan().slots, placements: plan().placements, totals: totals() });
+  beforeEach(() => {
+    start(undefined);
+    store().addStop(plan().slots![1].id, "vienna");
+    store().addStop(plan().slots![4].id, "rome");
+  });
+
+  it("keeps Saturday weekends through reload, sign-in merge and new semester dates", () => {
+    expect(new Date(2027, plan().slots![0].s[0] - 1, plan().slots![0].s[1]).getDay()).toBe(6);
+    const before = snapshot();
+    const saved = JSON.parse(JSON.stringify({ plans: store().plans, activeId: store().activeId }));
+    usePlanStore.setState(migratePersistedPlans(saved, 6) as Partial<typeof initial>);
+    expect(snapshot()).toEqual(before);
+    store().mergeRemote([JSON.parse(JSON.stringify(plan()))]);
+    expect(snapshot()).toEqual(before);
+    store().regenerateSlotsFor(plan().id, { ...plan().semester!, end: "2027-05-30" });
+    const after = snapshot();
+    expect(after.placements).toEqual(before.placements);
+    expect(after.totals).toEqual(before.totals);
+    expect(after.slots![0]).toEqual(before.slots![0]);
+  });
+});
+
+describe("the price in trip details", () => {
+  it.each([["rome", 1], ["rome", 3], ["vienna", 1], ["vienna", 3]] as const)("%s for %i matches the calendar", async (tripId, travelers) => {
+    const slot = weekend(2, 28);
+    store().setTravelersFor(slot.id, travelers);
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const trip = TRIPS.find((t) => t.id === tripId)!;
+    await act(async () => root.render(createElement(TripDetailSheet, { trip, onClose: () => {} })));
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Weekend to add this trip to"]')!;
+    await act(async () => {
+      select.value = slot.id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const shown = [...container.querySelectorAll("p")].find((p) => p.textContent!.includes("per person with your picks"))!.firstChild!.textContent;
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Add to weekend")!.click());
+    const cost = slotCosts(slot.id, plan().placements[slot.id].stops, makeCtx("Prague", plan().bag), travelers);
+    expect(shown).toBe(formatMoney(cost.total, "USD"));
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});

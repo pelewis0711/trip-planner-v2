@@ -9,20 +9,13 @@ import { TRIPS, type Trip } from "@/data/trips";
 import { isKnownCity } from "@/lib/resolveHome";
 import type { BagOption } from "@/lib/calc/pricing";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
-import {
-  generateSlots,
-  DEFAULT_SEMESTER,
-  fmtMonthDay,
-  planWithoutStPatricks,
-  slotsWithoutStPatricks,
-  withoutStPatricks,
-  type SemesterConfig,
-} from "@/lib/calc/semester";
+import { generateSlots, DEFAULT_SEMESTER, fmtMonthDay, planWithoutStPatricks, slotsWithoutStPatricks, withoutStPatricks, type SemesterConfig, DEFAULT_LEAVE_DAY } from "@/lib/calc/semester";
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import { LEGACY_SLOTS, type Slot, type SlotKind } from "@/data/slots";
 import { sanitizeCalendar, sanitizePlacements } from "@/lib/planIO";
 import { nextEditTime } from "@/lib/readPlanData";
 import { mergeServerCopy, planContent, sameContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
+import { nightsLeft } from "@/lib/calc/dates";
 import { changeSemester, isCustomSlot } from "@/lib/calc/changeSemester";
 import { migrateAct, placementsWithActivityIds } from "@/lib/calc/activities";
 
@@ -85,10 +78,10 @@ export interface Plan {
 // defeats the point of choice. Signature dishes stay auto-checked: they're a
 // $0 bucket list now (see costs.ts), so "all on" costs nothing and reads
 // naturally as "here's what to try."
-function defaultStop(t: Trip): Stop {
+function defaultStop(t: Trip, nights = t.g): Stop {
   return {
     tripId: t.id,
-    nights: t.g,
+    nights,
     act: [],
     sig: t.f.map(() => true),
     l: 0,
@@ -659,10 +652,13 @@ export const usePlanStore = create<PlanStoreState>()(
             const t = TRIP_BY_ID.get(tripId);
             if (!t) return {};
             const existing: Placement = p.placements[slotId] || { stops: [] };
+            // A new trip takes the nights that fit; what's already there is never touched.
+            const slot = p.slots?.find((s) => s.id === slotId);
+            const nights = slot ? Math.min(t.g, nightsLeft(slot, existing.stops)) : t.g;
             return {
               placements: {
                 ...p.placements,
-                [slotId]: { ...existing, stops: [...existing.stops, defaultStop(t)] },
+                [slotId]: { ...existing, stops: [...existing.stops, defaultStop(t, nights)] },
               },
             };
           })
@@ -840,6 +836,13 @@ export const usePlanStore = create<PlanStoreState>()(
         const id = uid();
         const now = Date.now();
         const { defaultHome, defaultSemester, defaultSlots } = get();
+        // A new plan leaves on Friday unless setup said otherwise.
+        const semester =
+          defaultSemester && !defaultSemester.leaveDay
+            ? { ...defaultSemester, leaveDay: DEFAULT_LEAVE_DAY }
+            : defaultSemester;
+        const slots =
+          semester === defaultSemester ? defaultSlots.map((s) => ({ ...s })) : generateSlots(semester!);
         set((state) => ({
           plans: {
             ...state.plans,
@@ -852,8 +855,8 @@ export const usePlanStore = create<PlanStoreState>()(
               placements: {},
               created: now,
               updated: now,
-              semester: defaultSemester,
-              slots: defaultSlots.map((s) => ({ ...s })),
+              semester,
+              slots,
             },
           },
           activeId: id,

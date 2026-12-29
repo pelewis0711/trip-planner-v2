@@ -63,7 +63,7 @@ export default function SlotCard({
   const stops = placement?.stops ?? [];
   const hasStops = stops.length > 0;
   const costs = hasStops ? slotCosts(slot.id, stops, ctx, travelers) : null;
-  const warnings = hasStops ? slotWarnings(slot, stops, costs!.legs, ctx.tripOf) : [];
+  const warnings = hasStops ? slotWarnings(slot, stops, costs!.legs, ctx.tripOf, year) : [];
 
   const [label, setLabel] = useState(slot.label);
   const [note, setNote] = useState(slot.note ?? "");

@@ -90,14 +90,14 @@ export default function EditModal({
         const t = ctx.tripOf(st.tripId);
         if (!t) return null;
         const days = daysOf(st.nights);
-        const range = tripPriceRange(t, ctx);
+        const range = tripPriceRange(t, ctx, { travelers, nights: st.nights, slotId: slot.id });
         return (
           <section key={i} aria-label={t.n} className={multi ? "mt-4 space-y-4 border-t border-border pt-4" : "space-y-4"}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <div className="min-w-0 flex-1">
                 {multi && <h3 className="font-heading text-base font-semibold text-ink">{i + 1}. {t.n}</h3>}
                 <p className="text-sm text-muted">
-                  {multi && <>{formatMoney(stopCurrentEstimate(t, st, ctx, travelers), currency)} now, </>}
+                  {multi && <>{formatMoney(stopCurrentEstimate(t, st, ctx, travelers, slot.id), currency)} now, </>}
                   {formatMoney(range.floor, currency)}–{formatMoney(range.ceiling, currency)} depending on activities
                 </p>
               </div>

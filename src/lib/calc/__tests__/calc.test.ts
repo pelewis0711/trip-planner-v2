@@ -234,7 +234,7 @@ describe("Phase 6: plan store onboarding defaults", () => {
     const id = usePlanStore.getState().newPlan("Test plan");
     const created = usePlanStore.getState().plans[id];
     expect(created.home).toBe("Barcelona");
-    expect(created.semester).toEqual(customSemester);
+    expect(created.semester).toEqual({ ...customSemester, leaveDay: "fri" });
   });
 });
 

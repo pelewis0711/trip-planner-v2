@@ -8,7 +8,7 @@ import { actualEntered, blendedSlot, slotActuals, slotCosts, tripPriceRange } fr
 import { pickedActivities } from "@/lib/calc/activities";
 import { slotWarnings } from "@/lib/calc/warnings";
 import { daysOf, foodTiers, lodgingTiers } from "@/lib/calc/cost";
-import { iso, legDateFor, nice, stopDates } from "@/lib/calc/dates";
+import { iso, legDateFor, niceDay, stopDates } from "@/lib/calc/dates";
 import {
   airbnbUrl,
   bookingComUrl,
@@ -54,7 +54,7 @@ export default function SlotItinerary({
   const costs = useLive
     ? liveSlotCosts(slot.id, slot, stops, ctx, year, livePrices, travelers)
     : { ...slotCosts(slot.id, stops, ctx, travelers), liveLegIndexes: new Set<number>() };
-  const warnings = slotWarnings(slot, stops, costs.legs, ctx.tripOf);
+  const warnings = slotWarnings(slot, stops, costs.legs, ctx.tripOf, year);
   const sd = stopDates(slot, stops, year);
   const multi = stops.length > 1;
   const actuals = slotActuals(placement);
@@ -85,7 +85,6 @@ export default function SlotItinerary({
           step="any"
           value={toInput(actuals[key], currency)}
           onChange={(e) => setActual(slot.id, key, fromInput(e.target.value, currency))}
-          placeholder={toInput(Math.round(estimate), currency)}
           aria-label={`Price you booked ${title.toLowerCase()} for, ${slot.label}`}
           className="field field-sm w-24 text-right tabular-nums"
         />
@@ -198,7 +197,7 @@ export default function SlotItinerary({
               {flights.map((l, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-x-2">
                   <Ext href={googleFlightsUrl(l.from, l.to, l.d)}>
-                    {l.from} to {l.to}{l.d ? `, ${nice(l.d)}` : ""}
+                    {l.from} to {l.to}{l.d ? `, ${niceDay(l.d)}` : ""}
                   </Ext>
                   <LiveFlightPrice from={l.from} to={l.to} date={l.d} />
                 </div>
@@ -209,7 +208,7 @@ export default function SlotItinerary({
           {trains.length > 0 && (
             <BookRow title="Trains, buses">
               <Links
-                lead={trains.map((l) => `${l.from} to ${l.to}${l.d ? `, ${nice(l.d)}` : ""}`).join("; ")}
+                lead={trains.map((l) => `${l.from} to ${l.to}${l.d ? `, ${niceDay(l.d)}` : ""}`).join("; ")}
                 links={[["Omio", STATIC_LINKS.omio], ["Trainline", STATIC_LINKS.trainline], ["FlixBus", STATIC_LINKS.flixbus]]}
               />
             </BookRow>
@@ -222,7 +221,7 @@ export default function SlotItinerary({
                 return (
                   <Links
                     key={i}
-                    lead={`${t.n}, ${nice(d.in)} to ${nice(d.out)}`}
+                    lead={`${t.n}, ${niceDay(d.in)} to ${niceDay(d.out)}`}
                     links={[["Hostelworld", hostelworldUrl(t.n, a, b, travelers)], ["Booking.com", bookingComUrl(t.n, a, b, travelers)], ["Airbnb", airbnbUrl(t.n, a, b, travelers)]]}
                   />
                 );

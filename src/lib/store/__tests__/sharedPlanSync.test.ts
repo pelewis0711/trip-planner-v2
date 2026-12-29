@@ -220,10 +220,10 @@ describe.each([["after the SQL has been run", true], ["before the SQL has been r
     });
 
     it("the same number changed twice: the saved one stays and you see yours", async () => {
-      await a.editAndSave(() => (store().setBudget(800), store().updateStop("w1", 0, { nights: 1 })));
+      await a.editAndSave(() => (store().setBudget(800), store().updateStop("w1", 0, { nights: 3 })));
       await b.editAndSave(() => (store().setBudget(900), store().updateStop("w1", 0, { nights: 7 })));
       const s = await saved();
-      expect([s.budget, s.placements.w1.stops[0].nights]).toEqual([800, 1]);
+      expect([s.budget, s.placements.w1.stops[0].nights]).toEqual([800, 3]);
       expect(b.state().mergeNotices).toEqual([
         expect.objectContaining({ text: expect.stringContaining("Yours was 7.") }),
         expect.objectContaining({ text: expect.stringContaining("budget"), usd: 900 }),

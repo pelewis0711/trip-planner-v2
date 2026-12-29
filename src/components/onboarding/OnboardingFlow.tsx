@@ -17,7 +17,7 @@ import Link from "next/link";
 import { HOMES } from "@/data/homes";
 import { resolveHome } from "@/lib/resolveHome";
 import { describeDates, isUsualDates, smartDefaultSemester, type Term } from "@/lib/calc/onboarding";
-import { termOf, type SemesterConfig } from "@/lib/calc/semester";
+import { DEFAULT_LEAVE_DAY, termOf, type LeaveDay, type SemesterConfig } from "@/lib/calc/semester";
 import CityLookup from "@/components/CityLookup";
 import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
 import ProgramSearchPicker from "@/components/ProgramSearchPicker";
@@ -69,6 +69,7 @@ export const EMPTY_ONBOARDING_DEFAULTS: OnboardingValues = {
 };
 
 const OTHER_CITY = "__other__";
+const LEAVE_DAYS: [LeaveDay, string][] = [["thu", "Thursday"], ["fri", "Friday"], ["sat", "Saturday"]];
 
 export default function OnboardingFlow({
   initial,
@@ -117,7 +118,7 @@ export default function OnboardingFlow({
       if (!confirm(`Replace the dates and breaks you have now with the usual ${next} dates, ${describeDates(usual)}? You can change them afterwards.`)) return;
     }
     setTerm(next);
-    setSemester(usual);
+    setSemester({ ...usual, leaveDay: semester.leaveDay });
     setPickerKey((k) => k + 1); // no longer filled in from a program
   }
 
@@ -135,7 +136,7 @@ export default function OnboardingFlow({
       hostUniversity: initial.hostUniversity,
       homeUniversity: initial.homeUniversity,
       term,
-      semester,
+      semester: { ...semester, leaveDay: semester.leaveDay ?? DEFAULT_LEAVE_DAY },
       studyingInEurope,
       currency,
     });
@@ -201,7 +202,7 @@ export default function OnboardingFlow({
           <ProgramSearchPicker
             key={pickerKey}
             onApply={(sem, p) => {
-              setSemester(sem);
+              setSemester({ ...sem, leaveDay: semester.leaveDay });
               if (/spring/i.test(p.term)) setTerm("spring");
               else if (/fall/i.test(p.term)) setTerm("fall");
             }}
@@ -213,6 +214,23 @@ export default function OnboardingFlow({
               setSemester(next);
             }}
           />
+
+          <div className="space-y-2">
+            <p className="text-sm text-ink">What day can you usually leave?</p>
+            <div className="segmented" role="group" aria-label="What day can you usually leave?">
+              {LEAVE_DAYS.map(([day, label]) => (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={(semester.leaveDay ?? DEFAULT_LEAVE_DAY) === day}
+                  onClick={() => setSemester({ ...semester, leaveDay: day })}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="text-sm text-muted">Your weekends start that day and end Sunday.</p>
+          </div>
 
           <div className="space-y-3 border-t border-border pt-4 text-sm">
             <label className="flex items-center gap-3 text-ink">

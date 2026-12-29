@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
 import { usePlanReady } from "@/lib/store/usePlanReady";
 import { getSlotsForPlan } from "@/lib/calc/semester";
+import { nightsLeft } from "@/lib/calc/dates";
+import { cutNotice } from "@/lib/calc/warnings";
 import { makeCtx } from "@/lib/calc/context";
 import { travelersFor } from "@/lib/calc/costs";
 import { schengenDays, schengenStatus } from "@/lib/calc/schengen";
@@ -55,6 +57,7 @@ function Calendar() {
   const [trayOpen, setTrayOpen] = useState(false);
   const [editDates, setEditDates] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const tray = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -91,6 +94,12 @@ function Calendar() {
   const schStatus = schengenStatus(schDays);
 
   function place(slotId: string, tripId: string) {
+    const slot = slotOf(slotId);
+    const trip = ctx.tripOf(tripId);
+    if (slot && trip) {
+      const fits = Math.min(trip.g, nightsLeft(slot, placements[slotId]?.stops ?? []));
+      setNotice(cutNotice(trip.n, trip.g, fits, slot));
+    }
     addStop(slotId, tripId);
     setArmedId(null);
     setTargetId(null);
@@ -195,6 +204,14 @@ function Calendar() {
         </div>
 
         <div>
+          {notice && (
+            <div role="status" className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-warning/10 py-1.5 pr-2 pl-4 text-sm text-warning">
+              {notice}
+              <button type="button" onClick={() => setNotice(null)} className="btn btn-sm">
+                OK
+              </button>
+            </div>
+          )}
           {armedId && (
             <div role="status" className="sticky top-[4.5rem] z-10 mb-3 flex items-center justify-between gap-3 rounded-lg bg-primary py-1.5 pr-2 pl-4 text-sm font-medium text-white">
               Choose a weekend for {ctx.tripOf(armedId)?.n}

@@ -20,6 +20,19 @@ export interface SemesterConfig {
   start: string; // ISO yyyy-mm-dd
   end: string; // ISO yyyy-mm-dd
   breaks: CustomBreak[];
+  /** The day a weekend starts. Plans made before this was asked have none,
+   * and keep their Saturday to Sunday weekends exactly as they were. */
+  leaveDay?: LeaveDay;
+}
+
+export type LeaveDay = "thu" | "fri" | "sat";
+
+export const DEFAULT_LEAVE_DAY: LeaveDay = "fri";
+
+const DAYS_BEFORE_SATURDAY: Record<LeaveDay, number> = { thu: 2, fri: 1, sat: 0 };
+
+export function isLeaveDay(v: unknown): v is LeaveDay {
+  return v === "thu" || v === "fri" || v === "sat";
 }
 
 // AAU Spring 2027 dates -- still a real, generatable semester like any
@@ -120,66 +133,100 @@ export function fmtMonthDay(a: [number, number], b: [number, number]): string {
   return `${left}–${right}`;
 }
 
+function addDays(d: Date, n: number): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+}
+
+function sameDay(a: Date, b: Date): boolean {
+  return a.getTime() === b.getTime();
+}
+
 function overlaps(aStart: Date, aEnd: Date, bStart: Date, bEnd: Date): boolean {
   return aStart <= bEnd && bStart <= aEnd;
 }
 
-/** Weekend slots (every Sat–Sun in range, skipping ones inside a break) plus
- * one slot per custom break, all sorted chronologically. Always guarantees a
- * post-term slot even if the caller's breaks don't include one -- computed
- * the same way (last ~9 days ending on config.end) so nothing calling this
- * directly can forget it; a caller that already supplies one (e.g. the
- * onboarding wizard, so it shows as an editable row in the dates form) just
- * has its own used instead of a duplicate. Assumes the semester doesn't
- * cross a Dec 31 -> Jan 1 boundary (fine for a single study-abroad term). */
+/** Weekend slots (each ending on a Sunday in range) plus one slot per custom
+ * break, all sorted chronologically. Always guarantees a post-term slot even if
+ * the caller's breaks don't include one -- computed the same way (last ~9 days
+ * ending on config.end) so nothing calling this directly can forget it; a caller
+ * that already supplies one (e.g. the onboarding wizard, so it shows as an
+ * editable row in the dates form) just has its own used instead of a duplicate.
+ * With no leaveDay, weekends are Sat–Sun and one touching a break is skipped.
+ * With one, a break takes over the free days of any weekend it touches, so none
+ * drop off the calendar. Assumes the semester doesn't cross a Dec 31 -> Jan 1
+ * boundary (fine for a single study-abroad term). */
 export function generateSlots(config: SemesterConfig): Slot[] {
   if (!isCalendarDate(config.start) || !isCalendarDate(config.end)) return [];
   const start = parseISO(config.start);
   const end = parseISO(config.end);
+  const leaveDay = isLeaveDay(config.leaveDay) ? config.leaveDay : undefined;
   const breaks = config.breaks.some((b) => b.kind === "post")
     ? config.breaks
     : [...config.breaks, postFinalsBreak(config.end)];
-  const breakRanges = breaks.map((b) => ({ ...b, s: parseISO(b.start), e: parseISO(b.end) }));
+  // s/e are the dates the student gave; from/to also count absorbed days.
+  const breakRanges = breaks.map((b) => {
+    const s = parseISO(b.start);
+    const e = parseISO(b.end);
+    return { ...b, s, e, from: s, to: e };
+  });
+  const inABreak = (day: Date) => breakRanges.some((b) => overlaps(day, day, b.s, b.e));
 
-  const dated: { slot: Slot; sortDate: Date }[] = breakRanges.map((b) => ({
-    slot: {
-      id: `cb_${b.id}`,
-      label: b.label,
-      date: fmtRange(b.s, b.e),
-      s: [b.s.getMonth() + 1, b.s.getDate()],
-      e: [b.e.getMonth() + 1, b.e.getDate()],
-      kind: b.kind,
-    },
-    sortDate: b.s,
-  }));
-
+  const weekends: { slot: Slot; sortDate: Date }[] = [];
   const cursor = new Date(start);
   while (cursor.getDay() !== 6) cursor.setDate(cursor.getDate() + 1);
 
   let weekendNum = 1;
   for (let week = 0; week < MAX_WEEKS && cursor <= end; week++) {
-    const sat = new Date(cursor);
-    const sun = new Date(cursor);
-    sun.setDate(sun.getDate() + 1);
-
-    if (sun <= end && !breakRanges.some((b) => overlaps(sat, sun, b.s, b.e))) {
-      dated.push({
-        slot: {
-          id: `w${weekendNum}`,
-          label: `Weekend ${weekendNum}`,
-          date: fmtRange(sat, sun),
-          s: [sat.getMonth() + 1, sat.getDate()],
-          e: [sun.getMonth() + 1, sun.getDate()],
-          kind: "weekend",
-        },
-        sortDate: sat,
-      });
-      weekendNum++;
-    }
+    const sun = addDays(cursor, 1);
+    let first = addDays(cursor, leaveDay ? -DAYS_BEFORE_SATURDAY[leaveDay] : 0);
+    if (first < start) first = new Date(start);
     cursor.setDate(cursor.getDate() + 7);
+    if (sun > end) continue;
+
+    if (breakRanges.some((b) => overlaps(first, sun, b.s, b.e))) {
+      if (!leaveDay) continue;
+      const free: Date[] = [];
+      for (let day = first; day <= sun; day = addDays(day, 1)) if (!inABreak(day)) free.push(day);
+      // Days after a break join its end; the rest join the start of the next.
+      const before = free.filter((day) => {
+        const b = breakRanges.find((r) => sameDay(addDays(r.to, 1), day));
+        if (b) b.to = day;
+        return !b;
+      });
+      for (const day of before.reverse()) {
+        const b = breakRanges.find((r) => sameDay(addDays(r.from, -1), day));
+        if (b) b.from = day;
+      }
+      continue;
+    }
+
+    weekends.push({
+      slot: {
+        id: `w${weekendNum}`,
+        label: `Weekend ${weekendNum}`,
+        date: fmtRange(first, sun),
+        s: [first.getMonth() + 1, first.getDate()],
+        e: [sun.getMonth() + 1, sun.getDate()],
+        kind: "weekend",
+      },
+      sortDate: first,
+    });
+    weekendNum++;
   }
 
-  return dated.sort((a, b) => a.sortDate.getTime() - b.sortDate.getTime()).map((x) => x.slot);
+  const dated = breakRanges.map((b) => ({
+    slot: {
+      id: `cb_${b.id}`,
+      label: b.label,
+      date: fmtRange(b.from, b.to),
+      s: [b.from.getMonth() + 1, b.from.getDate()] as [number, number],
+      e: [b.to.getMonth() + 1, b.to.getDate()] as [number, number],
+      kind: b.kind,
+    } as Slot,
+    sortDate: b.from,
+  }));
+
+  return [...dated, ...weekends].sort((a, b) => a.sortDate.getTime() - b.sortDate.getTime()).map((x) => x.slot);
 }
 
 /** For a semester too long to lay out in full: whether a weekend is one that an

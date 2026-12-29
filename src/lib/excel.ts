@@ -1,6 +1,7 @@
 // Direct port of v1's Excel export (reference-v1-app.html:1787-1960), using the
 // `xlsx` package (installed from SheetJS's own CDN — the npm-registry release is
 // frozen on an old, unpatched build) instead of a CDN <script> loaded at runtime.
+import { searchCity } from "@/lib/calc/searchCity";
 import type { CellObject } from "xlsx";
 import type { Plan } from "@/lib/store/plan";
 import { usePlanStore } from "@/lib/store/plan";
@@ -81,7 +82,7 @@ export function buildXlsxSheets(
   const flagsOf = (s: Slot) => {
     const stops = plan.placements[s.id]?.stops ?? [];
     const legs = slotCosts(s.id, stops, ctx, travelersOf(s)).legs;
-    return slotWarnings(s, stops, legs, ctx.tripOf)
+    return slotWarnings(s, stops, legs, ctx.tripOf, semYear)
       .map((w) => (w.lv === "red" ? "⚠ " : "◔ ") + w.msg)
       .join("  |  ");
   };
@@ -148,7 +149,6 @@ export function buildXlsxSheets(
     ]);
   });
   const buf = g.total * 0.12;
-  const eurail = studyingInEurope ? 296 : 0;
   bud.push(
     [],
     ["TOTALS", "", "", nightsAll, "", XM(g.travel), XM(g.lodg), XM(g.lodgGroup), XM(g.food), XM(g.act), XM(g.total), XM(g.totalGroup), bt.booked ? XM(bt.blend) : "", bt.booked ? XM(bt.blend - bt.est) : ""],
@@ -157,8 +157,8 @@ export function buildXlsxSheets(
     ["Trips subtotal (estimates, group)", "", "", "", "", "", "", "", "", "", XM(g.totalGroup)],
     ["Projected spend (booked actuals where entered, per person)", "", "", "", "", "", "", "", "", "", XM(bt.blend)],
     ["+12% contingency buffer", "", "", "", "", "", "", "", "", "", XM(buf)],
-    ...(studyingInEurope ? [["Optional: Eurail Global Pass (Youth, 10d/2mo)", "", "", "", "", "", "", "", "", "", XM(296)] as Row] : []),
-    [`ESTIMATED GRAND TOTAL (projection + buffer${studyingInEurope ? " + Eurail" : ""}, per person)`, "", "", "", "", "", "", "", "", "", XM(bt.blend + buf + eurail)],
+    ...(studyingInEurope ? [["Rail pass (optional, not included)"] as Row] : []),
+    ["ESTIMATED GRAND TOTAL (projection + buffer, per person)", "", "", "", "", "", "", "", "", "", XM(bt.blend + buf)],
     []
   );
   if (plan.budget) {
@@ -373,7 +373,7 @@ export function buildXlsxSheets(
       if (!t) return;
       lk.push([s.label, t.n, `(all ${t.n} activities & tickets)`, "", XL("GetYourGuide", getYourGuideUrl(t.n))]);
       pickedActivities(t, st.act).forEach(({ name, price, listed }) => {
-        if (listed) lk.push([s.label, t.n, name, price ? XM(price) : "free", XL("Find tickets", getYourGuideUrl(`${name} ${t.n}`))]);
+        if (listed) lk.push([s.label, t.n, name, price ? XM(price) : "free", XL("Find tickets", getYourGuideUrl(`${name} ${searchCity(t.n)}`))]);
       });
     });
   });
