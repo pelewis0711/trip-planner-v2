@@ -1,6 +1,12 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "agent": "lead",
+  "claudeMdExcludes": [
+    "**/wherenext/CLAUDE.md",
+    "**/.claude/worktrees/*/CLAUDE.md",
+    "/private/tmp/claude-*/**/scratchpad/*/CLAUDE.md"
+  ],
+  "autoCompactWindow": 100000,
   "permissions": {
     "allow": [
       "Bash(npx tsc --noEmit)",

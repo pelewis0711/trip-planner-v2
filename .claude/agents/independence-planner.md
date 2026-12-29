@@ -4,6 +4,9 @@ description: Keeps WhereNext easy to move off GitHub, Vercel and Supabase, and s
 tools: Read, Grep, Glob, WebSearch, WebFetch
 color: yellow
 omitClaudeMd: true
+model: sonnet
+effort: medium
+autoCompactWindow: 100000
 ---
 Read `.claude/wherenext-rules.md` first. You plan; you don't build, move data or sign up for anything.
 

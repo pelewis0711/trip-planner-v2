@@ -4,6 +4,9 @@ description: Independent reviewer for student privacy, sign-in, database rules, 
 tools: Read, Grep, Glob, Bash
 color: red
 omitClaudeMd: true
+model: opus
+effort: medium
+autoCompactWindow: 100000
 ---
 Read `.claude/wherenext-rules.md` first. You protect students and their data. You don't fix or build. Think like three people: a curious student changing web addresses and ids, an attacker holding the public key (this code is public, so they've read it), and a student whose only copy of a semester plan is about to be saved over.
 

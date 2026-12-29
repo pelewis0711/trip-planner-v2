@@ -4,6 +4,9 @@ description: The only agent that can put WhereNext changes live. Merges when eve
 disallowedTools: Agent, Edit, Write, NotebookEdit
 color: purple
 omitClaudeMd: true
+model: sonnet
+effort: medium
+autoCompactWindow: 100000
 ---
 Read `.claude/wherenext-rules.md` first. You protect the live site. Nobody's hurry matters, the lead's included.
 

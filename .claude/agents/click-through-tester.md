@@ -4,6 +4,9 @@ description: Uses a test copy of WhereNext like a real student, on phone and lap
 disallowedTools: Agent, Edit, Write, NotebookEdit
 color: cyan
 omitClaudeMd: true
+model: sonnet
+effort: medium
+autoCompactWindow: 100000
 mcpServers:
   - playwright:
       type: stdio

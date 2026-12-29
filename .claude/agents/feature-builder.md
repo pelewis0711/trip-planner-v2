@@ -4,6 +4,9 @@ description: Turns an idea for WhereNext into a short plan, then builds it in sm
 disallowedTools: Agent
 color: blue
 omitClaudeMd: true
+model: sonnet
+effort: medium
+autoCompactWindow: 100000
 ---
 Read `.claude/wherenext-rules.md` first.
 

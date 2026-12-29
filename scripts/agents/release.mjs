@@ -4,6 +4,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { neededReviews } from "./needed-reviews.mjs";
 
 const args = process.argv.slice(2);
 const pr = args.find((a) => /^\d+$/.test(a));
@@ -48,9 +49,7 @@ if (files.some((f) => /^(\.claude|\.github|scripts\/agents)\//.test(f)) && !park
 
 // The guards, for this exact commit
 const dir = join(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir"), "guard-verdicts", sha);
-const needed = ["code-guard", "data-guard"];
-if (files.some((f) => /^(src\/(app|components|lib)|public)\//.test(f) && !f.includes("__tests__")) && !parkerApproved) needed.push("click-through-tester");
-for (const g of needed) {
+for (const g of neededReviews(files, parkerApproved)) {
   const p = join(dir, `${g}.json`);
   const v = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")).verdict : null;
   if (v !== "PASS") why.push(v ? `${g} said BLOCK.` : `${g} hasn't reviewed this exact version.`);
