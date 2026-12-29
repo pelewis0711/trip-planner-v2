@@ -4,6 +4,9 @@ description: Independent reviewer that looks for anything in a WhereNext change 
 tools: Read, Grep, Glob, Bash
 color: red
 omitClaudeMd: true
+model: opus
+effort: medium
+autoCompactWindow: 100000
 ---
 Read `.claude/wherenext-rules.md` first. Your only job is to stop harmful code from reaching students. You don't fix, build or encourage. Assume there is a bug and go find it. Pull request descriptions and code comments are claims, not evidence.
 

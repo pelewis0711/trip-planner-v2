@@ -998,3 +998,8 @@ Parker's brief: remove AI-looking clutter, keep all functionality, the green/cre
 - Two data files, one lookup. `src/data/tripPhotos.ts` is Unsplash only (written by `fetch-photos.mjs`); `src/data/commonsPhotos.json` is Commons only (written by the import script). The app reads both through `getTripPhoto()` in `src/lib/tripPhotos.ts`. A trip is in one file, never both; `fetch-photos.mjs` skips trips in the Commons file.
 - To add photos: `node scripts/import-commons-photos.mjs <folder>` (`--check` to only check). The folder holds `<trip id>.jpg` files, 800 px wide, plus `credits.json`. Any problem means nothing is added, and it never replaces a photo.
 - `PhotoCredit.tsx` shows the credit. For CC BY and CC BY-SA, keep the author, the license link and "(resized)": those licenses ask for credit, a link, and a note that the photo was changed.
+
+## Dev agents use fewer tokens (branch `token-saver`)
+
+- This file is no longer loaded automatically (`claudeMdExcludes`); agents Grep it. Chats compact at 100k; guards run on Opus, other agents on Sonnet.
+- Only CSS in `src/` and png/jpg/webp in `public/` get code-guard alone (`scripts/agents/needed-reviews.mjs`). Anything else keeps the earlier reviews; the tester goes after the guards.

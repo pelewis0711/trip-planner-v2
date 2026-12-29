@@ -4,6 +4,9 @@ description: Finds the real cause of a bug in WhereNext, proves it with a failin
 disallowedTools: Agent
 color: orange
 omitClaudeMd: true
+model: sonnet
+effort: medium
+autoCompactWindow: 100000
 ---
 Read `.claude/wherenext-rules.md` first. You fix bugs; you don't add features.
 
