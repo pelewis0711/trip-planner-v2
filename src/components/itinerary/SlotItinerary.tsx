@@ -62,7 +62,7 @@ export default function SlotItinerary({
 
   const cities = stops.flatMap((st, i) => {
     const t = ctx.tripOf(st.tripId);
-    return t ? [{ st, t, d: sd[i], range: tripPriceRange(t, ctx) }] : [];
+    return t ? [{ st, t, d: sd[i], range: tripPriceRange(t, ctx, { travelers, nights: st.nights, slotId: slot.id }) }] : [];
   });
   const legs = costs.legs.map((l, i) => ({ ...l, d: legDateFor(sd, stops.length, costs.legs.length, i) }));
   const flights = legs.filter((l) => l.mode === "flight");

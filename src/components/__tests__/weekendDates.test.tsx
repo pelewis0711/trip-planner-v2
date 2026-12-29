@@ -3,10 +3,11 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it } from "vitest";
 import TripDetailSheet from "@/components/TripDetailSheet";
+import SlotItinerary from "@/components/itinerary/SlotItinerary";
 import { TRIPS } from "@/data/trips";
 import { bookingComUrl, googleFlightsUrl } from "@/lib/calc/booking";
 import { makeCtx } from "@/lib/calc/context";
-import { blendedTotals, slotCosts } from "@/lib/calc/costs";
+import { blendedTotals, slotCosts, travelersFor, tripPriceRange } from "@/lib/calc/costs";
 import { iso, legDateFor, stopDates } from "@/lib/calc/dates";
 import { formatMoney } from "@/lib/calc/currency";
 import { generateSlots, type LeaveDay, type SemesterConfig } from "@/lib/calc/semester";
@@ -107,7 +108,7 @@ describe("a plan made before this release", () => {
 describe("the price in trip details", () => {
   it.each([["rome", 1], ["rome", 3], ["vienna", 1], ["vienna", 3]] as const)("%s for %i matches the calendar", async (tripId, travelers) => {
     const slot = weekend(2, 28);
-    store().setTravelersFor(slot.id, travelers);
+    store().setDefaultTravelers(travelers);
     const container = document.body.appendChild(document.createElement("div"));
     const root = createRoot(container);
     const trip = TRIPS.find((t) => t.id === tripId)!;
@@ -120,7 +121,26 @@ describe("the price in trip details", () => {
     const shown = [...container.querySelectorAll("p")].find((p) => p.textContent!.includes("per person with your picks"))!.firstChild!.textContent;
     await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Add to weekend")!.click());
     const cost = slotCosts(slot.id, plan().placements[slot.id].stops, makeCtx("Prague", plan().bag), travelers);
+    expect(travelersFor(plan().placements[slot.id], plan().defaultTravelers ?? 1)).toBe(travelers);
     expect(shown).toBe(formatMoney(cost.total, "USD"));
+    await act(async () => root.unmount());
+    container.remove();
+  });
+});
+
+describe("the price range on Itinerary", () => {
+  it.each([1, 3])("uses the stop's cut nights for %i", async (travelers) => {
+    const slot = weekend(2, 14);
+    store().addStop(slot.id, "rome");
+    const placement = plan().placements[slot.id];
+    expect(placement.stops[0].nights).toBe(2);
+    const ctx = makeCtx("Prague", plan().bag);
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(createElement(SlotItinerary, { slot, placement, ctx, travelers })));
+    const range = tripPriceRange(ctx.tripOf("rome")!, ctx, { travelers, nights: 2, slotId: slot.id });
+    expect(range.floor).toBe(slotCosts(slot.id, placement.stops, ctx, travelers).total);
+    expect(container.textContent).toContain(`Any picks: ${formatMoney(range.floor, "USD")}–${formatMoney(range.ceiling, "USD")}`);
     await act(async () => root.unmount());
     container.remove();
   });
