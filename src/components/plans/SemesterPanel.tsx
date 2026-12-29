@@ -2,8 +2,9 @@
 
 import { useState } from "react";
 import type { Plan } from "@/lib/store/plan";
-import { usePlanStore, slotsToBeLost } from "@/lib/store/plan";
-import type { SemesterConfig } from "@/lib/calc/semester";
+import { usePlanStore } from "@/lib/store/plan";
+import { semesterWarning } from "@/lib/calc/changeSemester";
+import { termOf, type SemesterConfig } from "@/lib/calc/semester";
 import { smartDefaultSemester } from "@/lib/calc/onboarding";
 import SemesterDatesForm, { semesterIsValid } from "@/components/SemesterDatesForm";
 import Dialog from "@/components/ui/Dialog";
@@ -12,24 +13,18 @@ import ProgramSearchPicker from "@/components/ProgramSearchPicker";
 // Neutral, computed-from-today starting point (same helper onboarding uses)
 // -- NOT a hardcoded date range, so this panel never surfaces one specific
 // student's program as if it were everyone's default.
-const BLANK_TEMPLATE = smartDefaultSemester("spring");
+const template = (plan: Plan) => smartDefaultSemester(termOf(plan.semester));
 
 export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: () => void }) {
   const regenerateSlotsFor = usePlanStore((s) => s.regenerateSlotsFor);
-  const [form, setForm] = useState<SemesterConfig>(plan.semester ?? BLANK_TEMPLATE);
+  const [form, setForm] = useState<SemesterConfig>(plan.semester ?? template(plan));
   const [pickerKey, setPickerKey] = useState(0);
 
   // "warn me first instead of silently deleting" -- named here, confirmed
-  // before regenerateSlotsFor actually touches anything. Custom (hand-added)
-  // slots are never affected, so they're never part of this check.
+  // before regenerateSlotsFor actually touches anything.
   function applyIfConfirmed(semester: SemesterConfig) {
-    const lost = slotsToBeLost(plan, semester);
-    if (lost.length) {
-      const names = lost.map((s) => `${s.label} (${s.date})`).join(", ");
-      if (!confirm(`Trips planned on these dates will be removed: ${names}. Save anyway?`)) {
-        return;
-      }
-    }
+    const warning = semesterWarning(plan, semester);
+    if (warning && !confirm(warning)) return;
     regenerateSlotsFor(plan.id, semester);
     onClose();
   }
@@ -48,7 +43,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
             Save dates
           </button>
           <button type="button" onClick={onClose} className="btn btn-quiet btn-md">Cancel</button>
-          <button type="button" onClick={() => setForm(BLANK_TEMPLATE)} className="btn btn-quiet btn-md ml-auto">
+          <button type="button" onClick={() => setForm(template(plan))} className="btn btn-quiet btn-md ml-auto">
             Start over
           </button>
         </div>
@@ -56,7 +51,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
     >
       <div className="space-y-4">
         <p className="text-sm text-muted">
-          These dates decide which weekends this plan has. You&apos;ll be asked before any planned trip is removed.
+          These dates decide which weekends this plan has. Trips stay on their dates. You&apos;ll be asked before any trip or note is removed, or a trip gets new dates.
         </p>
         <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm(sem)} />
         <SemesterDatesForm

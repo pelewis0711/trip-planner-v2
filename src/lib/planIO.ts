@@ -8,6 +8,8 @@
 // strips dangerous object keys before any of it reaches real app state.
 import type { Plan } from "@/lib/store/plan";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
+import type { Slot, SlotKind } from "@/data/slots";
+import { fmtMonthDay, isCalendarDate, type CustomBreak, type SemesterConfig } from "@/lib/calc/semester";
 import { migrateAct } from "@/lib/calc/activities";
 
 export function downloadPlanJson(plan: Plan) {
@@ -43,7 +45,7 @@ const MAX_IMPORT_CHARS = 2_000_000;
 // calendar slots, a handful of stops each) -- they exist to bound a
 // maliciously-crafted file, not to constrain normal use.
 const MAX_PLANS_PER_IMPORT = 50;
-const MAX_SLOTS_PER_PLAN = 300;
+const MAX_SLOTS_PER_PLAN = 400;
 const MAX_STOPS_PER_SLOT = 20;
 
 // Keys that can trigger prototype pollution if used as a plain object's
@@ -118,9 +120,48 @@ export function sanitizePlacements(v: unknown): Placements {
   return out;
 }
 
+const isDay = (v: unknown): v is [number, number] =>
+  Array.isArray(v) && v.length === 2 && v.every(Number.isInteger) && v[0] >= 1 && v[0] <= 12 && v[1] >= 1 && v[1] <= 31;
+const isKind = (v: unknown): v is SlotKind => v === "weekend" || v === "special" || v === "break" || v === "post";
+const isId = (v: unknown): v is string => typeof v === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(v) && !DANGEROUS_KEYS.has(v);
+const items = (v: unknown, max: number) => (Array.isArray(v) ? v.slice(0, max).filter(isPlainObject) : []);
+
+function sanitizeSemester(v: unknown): SemesterConfig | undefined {
+  if (!isPlainObject(v) || !isCalendarDate(v.start) || !isCalendarDate(v.end) || v.start >= v.end) return undefined;
+  const breaks: CustomBreak[] = [];
+  for (const b of items(v.breaks, 50)) {
+    if (!isId(b.id) || !isCalendarDate(b.start) || !isCalendarDate(b.end) || b.start > b.end || !isKind(b.kind) || b.kind === "weekend") continue;
+    breaks.push({ id: b.id, label: String(b.label ?? "").slice(0, 200), start: b.start, end: b.end, kind: b.kind });
+  }
+  return { start: v.start, end: v.end, breaks };
+}
+
+/** A plan file's own calendar. Placements only name a weekend by id, so without
+ * it nobody can tell which dates its trips are on. Missing or unusable parts are
+ * left out. */
+export function sanitizeCalendar(pl: Partial<Record<"semester" | "slots" | "deletedAutoSlots", unknown>>): Partial<Plan> {
+  const semester = sanitizeSemester(pl.semester);
+  if (!semester) return {};
+  const slots: Slot[] = [];
+  for (const s of items(pl.slots, MAX_SLOTS_PER_PLAN)) {
+    if (!isId(s.id) || !isDay(s.s) || !isDay(s.e) || !isKind(s.kind) || slots.some((x) => x.id === s.id)) continue;
+    slots.push({
+      id: s.id,
+      label: typeof s.label === "string" && s.label ? s.label.slice(0, 200) : "Untitled",
+      date: fmtMonthDay(s.s, s.e),
+      s: s.s,
+      e: s.e,
+      kind: s.kind,
+      ...(typeof s.note === "string" && s.note && { note: s.note.slice(0, 2000) }),
+    });
+  }
+  const deletedAutoSlots = items(pl.deletedAutoSlots, MAX_SLOTS_PER_PLAN).flatMap((d) => (isDay(d.s) && isDay(d.e) ? [{ s: d.s, e: d.e }] : []));
+  return { semester, ...(slots.length && { slots }), ...(deletedAutoSlots.length && { deletedAutoSlots }) };
+}
+
 function sanitizeIncomingPlan(pl: unknown): Partial<Plan> {
   if (!isPlainObject(pl)) return { placements: {} };
-  const out: Partial<Plan> = { placements: sanitizePlacements(pl.placements) };
+  const out: Partial<Plan> = { placements: sanitizePlacements(pl.placements), ...sanitizeCalendar(pl) };
   if (typeof pl.name === "string") out.name = pl.name.slice(0, 200);
   if (typeof pl.home === "string" && pl.home.length <= 100) out.home = pl.home;
   if (pl.bag === "none" || pl.bag === "cabin" || pl.bag === "checked") out.bag = pl.bag;

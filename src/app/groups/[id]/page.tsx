@@ -169,7 +169,10 @@ function GroupScreen({ id }: { id: string }) {
                     disabled: busy,
                     onSelect: () => {
                       if (window.confirm("Remove this person from the group and its chats?"))
-                        void action("group_member_action", { p_group: id, p_user: m.user_id, p_action: "remove" });
+                        void action("group_member_action", { p_group: id, p_user: m.user_id, p_action: "remove" }).then(
+                          // the link on screen may have just been turned off
+                          (removed) => removed && setInvite(""),
+                        );
                     },
                   },
                 ]}

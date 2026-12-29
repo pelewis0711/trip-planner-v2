@@ -4,7 +4,7 @@
 // budget, and placements. Mirrors v1's PLANS/ACTIVE model (reference-v1-app.html
 // :1742-1786) closely enough that exported .json plan files round-trip.
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist, type PersistStorage } from "zustand/middleware";
 import { TRIPS, type Trip } from "@/data/trips";
 import { isKnownCity } from "@/lib/resolveHome";
 import type { BagOption } from "@/lib/calc/pricing";
@@ -20,7 +20,10 @@ import {
 } from "@/lib/calc/semester";
 import type { Currency } from "@/components/onboarding/OnboardingFlow";
 import { LEGACY_SLOTS, type Slot, type SlotKind } from "@/data/slots";
-import { sanitizePlacements } from "@/lib/planIO";
+import { sanitizeCalendar, sanitizePlacements } from "@/lib/planIO";
+import { nextEditTime } from "@/lib/readPlanData";
+import { mergeServerCopy, planContent, sameContent, type KnownCopy, type MergeNotice, type PlanContent } from "@/lib/planMerge";
+import { changeSemester, isCustomSlot } from "@/lib/calc/changeSemester";
 import { migrateAct, placementsWithActivityIds } from "@/lib/calc/activities";
 
 const isKnownHome = isKnownCity;
@@ -123,6 +126,8 @@ type AccountCopy = Pick<
   | "activeId"
   | "compareIds"
   | "pendingSyncIds"
+  | "knownCopies"
+  | "mergeNotices"
   | "defaultHome"
   | "defaultSemester"
   | "defaultSlots"
@@ -142,6 +147,12 @@ interface PlanStoreState {
   // the `updated` value the server is known to hold, per plan. A plan needs
   // saving when its own `updated` differs. Not persisted: rebuilt on every load.
   savedUpdated: Record<string, number>;
+  // the account's copy of each saved plan as this browser last knew it: what
+  // tells our changes from someone else's when both edited (planMerge.ts).
+  // Persisted with the plans, so it still works after a reload or offline.
+  knownCopies: Record<string, KnownCopy>;
+  // what the student should be told about edits that clashed; kept until dismissed
+  mergeNotices: MergeNotice[];
   // the account the plans above belong to. Unlike userId it survives sign-out,
   // so a different student signing in on the same computer can be told apart.
   lastUserId: string | null;
@@ -221,19 +232,24 @@ interface PlanStoreState {
   setUserId: (userId: string | null) => void;
   // everything that happens to local plans once the account's own rows have
   // arrived: set another account's plans aside, drop an untouched blank plan if
-  // the account has real ones, merge, and give a first plan its own id
-  mergeAccount: (userId: string, remotePlans: Plan[]) => void;
+  // the account has real ones, merge, and give a first plan its own id.
+  // `unreadable` plans are only mentioned to the student
+  mergeAccount: (userId: string, remotePlans: Plan[], unreadable?: Pick<Plan, "id" | "name">[]) => void;
   // gives a never-saved plan a fresh id everywhere it's referenced; returns the
   // new id (or the same one if the plan is already saved, since that id is the
   // server's)
   renamePlanId: (id: string) => string;
-  // records what the server now holds, plus any sharing/edit metadata
-  markSaved: (id: string, updated: number, patch: Partial<Plan>) => void;
+  // about to send this copy: if the answer gets lost, we can still tell that a
+  // change on the server is our own
+  markSending: (id: string, sent: PlanContent) => void;
+  // records the copy the server now holds, plus any sharing/edit metadata
+  markSaved: (id: string, copy: Plan, patch: Partial<Plan>) => void;
+  dismissMergeNotices: () => void;
   setPendingSync: (ids: string[]) => void;
   // account deleted: drop its plans here, keep other accounts' copies
   forgetAccount: () => void;
-  // last-write-wins merge of a few server rows into local plans (joining a
-  // friend's plan); returns ids of local plans that still need saving
+  // merges a few server rows into local plans (joining a friend's plan, or
+  // someone else saved first); returns ids of local plans that still need saving
   mergeRemote: (remotePlans: Plan[]) => string[];
   // a friend's plan is no longer shared: stop saving it, keep what's here
   endSharing: (id: string) => void;
@@ -244,10 +260,9 @@ interface PlanStoreState {
   patchPlan: (id: string, patch: Partial<Plan>) => void;
   // like patchPlan, but for real content edits from a specific plan card
   // (not necessarily the active plan). Recomputes the auto-generated slots
-  // (weekend/break/post) from the new semester, leaves any user-added
-  // custom_* slots untouched, and drops placements for any slot that no
-  // longer exists -- callers should check slotsToBeLost() first and confirm
-  // with the user before calling this if it's non-empty (see SemesterPanel).
+  // (weekend/break/post) from the new semester, keeping every trip on its dates
+  // (changeSemester.ts). Drops trips whose dates are gone, so callers must show
+  // semesterWarning() first and get a yes (see SemesterPanel).
   regenerateSlotsFor: (id: string, semester: SemesterConfig) => void;
   // add/refresh a friend's plan pulled in via a share link — always readOnly
   addSharedPlan: (plan: Plan) => void;
@@ -284,7 +299,7 @@ function withActive(
   return {
     plans: {
       ...state.plans,
-      [state.activeId]: { ...p, ...fn(p), updated: Date.now() },
+      [state.activeId]: { ...p, ...fn(p), updated: editTime(p) },
     },
   };
 }
@@ -368,20 +383,20 @@ function withRenamedPlan(s: PlanRefs, id: string, newId: string): PlanRefs {
   };
 }
 
-const sharingFields = (p: Plan): Partial<Plan> => ({
-  ownerId: p.ownerId,
-  shareViewToken: p.shareViewToken,
-  shareCollabToken: p.shareCollabToken,
-  collaboratorIds: p.collaboratorIds,
-  lastEditedBy: p.lastEditedBy,
-  lastEditedAt: p.lastEditedAt,
-});
-
-/** Merges server copies into local plans, newest edit wins -- but only between
- * two copies of the SAME plan. A never-saved local plan that merely has the
- * same id as an incoming one is moved to a new id, so both survive. */
-function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], userId: string | null): S {
+/** Merges server copies into local plans, keeping both sides' edits -- but only
+ * between two copies of the SAME plan. A never-saved local plan that merely has
+ * the same id as an incoming one is moved to a new id, so both survive. With
+ * `onFailure`, a plan that can't be merged is skipped instead of stopping the
+ * rest; without it that throws, so nothing goes on to save over it. */
+function withRemotePlans<S extends PlanRefs & Pick<PlanStoreState, "knownCopies" | "mergeNotices">>(
+  state: S,
+  remotePlans: Plan[],
+  userId: string | null,
+  onFailure?: (plan: Plan) => void
+): S {
   let refs: PlanRefs = state;
+  const knownCopies = { ...state.knownCopies };
+  const mergeNotices = [...state.mergeNotices];
   for (const rp of remotePlans) {
     refs = withoutEndedCopy(refs, rp);
     const local = refs.plans[rp.id];
@@ -394,11 +409,24 @@ function withRemotePlans<S extends PlanRefs>(state: S, remotePlans: Plan[], user
         // one the last edit has to match too.
         (rp.ownerId === userId && (rp.id !== DEFAULT_ID || rp.updated === local.updated));
       if (!samePlan) refs = withRenamedPlan(refs, rp.id, uid());
-      else if (local.updated >= rp.updated) next = { ...local, ...sharingFields(rp) };
+      else {
+        let merged: ReturnType<typeof mergeServerCopy>;
+        try {
+          merged = mergeServerCopy(local, rp, knownCopies[rp.id], state.pendingSyncIds.includes(rp.id));
+        } catch (e) {
+          if (!onFailure) throw e;
+          console.error("Couldn't merge a saved plan", e);
+          onFailure(rp);
+          continue; // both copies stay as they are
+        }
+        next = merged.plan;
+        mergeNotices.push(...merged.notices.filter((n) => !mergeNotices.some((m) => sameJson(m, n))));
+      }
     }
+    knownCopies[rp.id] = { base: planContent(rp) };
     refs = { ...refs, plans: { ...refs.plans, [rp.id]: next } };
   }
-  return { ...state, ...refs };
+  return { ...state, ...refs, knownCopies, mergeNotices };
 }
 
 /** A friend's plan as kept for Compare. */
@@ -410,10 +438,56 @@ const compareCopy = (p: Plan): Plan => ({
   collaboratorIds: undefined,
 });
 
+/** The budget and the amounts paid are for the people who can edit a plan. The
+ * database leaves them out for everyone else; this also covers copies fetched or
+ * saved before it did. */
+function withoutAmounts(p: Plan): Plan {
+  const placements = Object.entries(p.placements ?? {}).map(([slotId, weekend]) => {
+    const rest = { ...weekend };
+    delete rest.actual;
+    return [slotId, rest];
+  });
+  return { ...p, budget: null, placements: Object.fromEntries(placements) };
+}
+
+const hasAmounts = (p: Plan) => p.budget != null || Object.values(p.placements ?? {}).some((w) => w?.actual);
+
+/** Takes them out of every view-only copy this browser has stored, for every
+ * account. Returns the same object if there were none. */
+function withoutViewOnlyAmounts<S extends Partial<Pick<PlanStoreState, "plans" | "otherAccounts">>>(state: S): S {
+  let changed = false;
+  const clean = (plans: Record<string, Plan>) =>
+    Object.fromEntries(
+      Object.entries(plans).map(([id, p]) => {
+        if (!p?.readOnly || !hasAmounts(p)) return [id, p];
+        changed = true;
+        return [id, withoutAmounts(p)];
+      })
+    );
+  const next = { ...state };
+  if (state.plans) next.plans = clean(state.plans);
+  if (state.otherAccounts) {
+    next.otherAccounts = Object.fromEntries(
+      Object.entries(state.otherAccounts).map(([id, copy]) => [id, { ...copy, plans: clean(copy.plans ?? {}) }])
+    );
+  }
+  return changed ? next : state;
+}
+
+// set while loading, so the cleaned copies get written back
+let strippedOnLoad = false;
+
 const newestFirst = (a: Plan, b: Plan) => b.updated - a.updated;
 
 const mayEdit = (p: Plan, userId: string | null) =>
   !p.ownerId || p.ownerId === userId || !!(userId && p.collaboratorIds?.includes(userId));
+
+/** `updated` for a new edit of this plan. */
+const editTime = (p: Plan) => nextEditTime(p.updated);
+
+/** A plan opened signed out doesn't say whose it is. It can be kept for Compare,
+ * but never stands in for a plan in the account: it would be saved as a new one. */
+const fromAccount = (p: Plan) => !!p.ownerId;
 
 /** Plans whose latest edit the server doesn't have yet. Compares `updated`, not
  * object identity: recording a successful save makes a new object without
@@ -429,6 +503,8 @@ const emptyAccount = (): AccountCopy => ({
   activeId: DEFAULT_ID,
   compareIds: [],
   pendingSyncIds: [],
+  knownCopies: {},
+  mergeNotices: [],
   defaultHome: NO_HOME,
   defaultSemester: undefined,
   defaultSlots: [],
@@ -441,6 +517,8 @@ const accountCopy = (s: PlanStoreState): AccountCopy => ({
   activeId: s.activeId,
   compareIds: s.compareIds,
   pendingSyncIds: s.pendingSyncIds,
+  knownCopies: s.knownCopies,
+  mergeNotices: s.mergeNotices,
   defaultHome: s.defaultHome,
   defaultSemester: s.defaultSemester,
   defaultSlots: s.defaultSlots,
@@ -466,7 +544,8 @@ function withAccount(s: PlanStoreState, userId: string): PlanStoreState {
   leaving.plans = Object.fromEntries(Object.entries(s.plans).filter(([id]) => !guest[id]));
   leaving.compareIds = s.compareIds.filter((id) => !guest[id]);
   const { [userId]: returning, ...others } = s.otherAccounts;
-  const mine = returning ?? emptyAccount();
+  // a copy set aside by an older version has fewer fields
+  const mine = { ...emptyAccount(), ...returning };
   return {
     ...s,
     ...mine,
@@ -480,61 +559,21 @@ function newSlotId() {
   return "custom_" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 }
 
-const isCustomSlot = (id: string) => id.startsWith("custom_");
-
-// Recomputes the auto-generated (weekend/break/post) slots from `semester`,
-// keeps any user-added custom_* slots as-is, and drops placements for any
-// slot id that no longer exists in the result. Pure -- used by both
-// slotsToBeLost() (preview, no mutation) and the real regenerateSlotsFor /
-// setOnboardingDefaults store actions.
-//
-// Respects previously-deleted auto slots (see Plan.deletedAutoSlots) as
-// long as this is the SAME semester window as before -- generateSlots()
-// alone has no memory of a deletion, so without this, re-running it (e.g.
-// re-saving the Semester panel with an unrelated break tweak) would
-// silently bring a deleted weekend back.
-function recomputeSlots(
-  plan: Plan,
-  semester: SemesterConfig
-): { slots: Slot[]; placements: Placements; deletedAutoSlots: { s: [number, number]; e: [number, number] }[] } {
-  const sameWindow = plan.semester?.start === semester.start && plan.semester?.end === semester.end;
-  const deletedAutoSlots = sameWindow ? (plan.deletedAutoSlots ?? []) : [];
-  const isDeleted = (s: Slot) =>
-    deletedAutoSlots.some((d) => d.s[0] === s.s[0] && d.s[1] === s.s[1] && d.e[0] === s.e[0] && d.e[1] === s.e[1]);
-
-  const auto = generateSlots(semester).filter((s) => !isDeleted(s));
-  const custom = (plan.slots ?? []).filter((s) => isCustomSlot(s.id));
-  const slots = [...auto, ...custom].sort((a, b) => a.s[0] - b.s[0] || a.s[1] - b.s[1]);
-  const keep = new Set(slots.map((s) => s.id));
-  const placements: Placements = {};
-  Object.entries(plan.placements).forEach(([id, p]) => {
-    if (keep.has(id)) placements[id] = p;
-  });
-  return { slots, placements, deletedAutoSlots };
-}
-
-// Which of this plan's currently-placed slots (with real trips in them)
-// would disappear if `semester` were applied -- for the calling UI to warn
-// about *before* actually regenerating, per "warn me first instead of
-// silently deleting."
-export function slotsToBeLost(plan: Plan, semester: SemesterConfig): Slot[] {
-  const { slots: nextSlots } = recomputeSlots(plan, semester);
-  const keep = new Set(nextSlots.map((s) => s.id));
-  return (plan.slots ?? []).filter(
-    (s) => !keep.has(s.id) && (plan.placements[s.id]?.stops.length ?? 0) > 0
-  );
-}
+// Which of this plan's weekends with trips in them would disappear if
+// `semester` were applied. semesterWarning() is the text to show for it.
+export const slotsToBeLost = (plan: Plan, semester: SemesterConfig): Slot[] => changeSemester(plan, semester).lost;
 
 // One-time migration helper: turns a pre-existing plan (no `slots` field --
 // either the ancient pre-Stage-6 shape or any real Stage-6+ plan that relied
 // on the old implicit "no semester -> hardcoded AAU SLOTS" fallback) into an
 // explicit, generated slot list, remapping its placements so nothing placed
 // gets silently orphaned. A plan that already has `slots`, or one with no
-// real home chosen (never actually configured/used), is left alone --
+// real home and no trips (never actually configured/used), is left alone --
 // exactly the same "configured vs not" signal Phase 9 step 3 already uses.
 export function migratePlanToSlots(plan: Plan): Plan {
   if (plan.slots) return plan;
-  if (!plan.home) return { ...plan, slots: [] };
+  const hasTrips = Object.values(plan.placements).some((p) => p.stops.length);
+  if (!plan.home && !hasTrips) return { ...plan, slots: [] };
 
   if (plan.semester) {
     // already using the dynamic generator (a friend's custom semester) --
@@ -562,6 +601,36 @@ export function migratePlanToSlots(plan: Plan): Plan {
   return { ...plan, semester: DEFAULT_SEMESTER, slots, placements };
 }
 
+type Kept = Pick<PlanStoreState, "knownCopies" | "otherAccounts">;
+
+/** This browser's storage, for when it's full (writing then throws, which used
+ * to stop whatever was going on, saving to the account included). The
+ * remembered account copies go first: plans still merge without them, just less
+ * exactly. If even that doesn't fit, edits carry on in memory and still save to
+ * the account. */
+function planStorage<S extends Kept>(): PersistStorage<S> | undefined {
+  const storage = createJSONStorage<S>(() => window.localStorage);
+  if (!storage) return undefined;
+  return {
+    ...storage,
+    setItem: (name, value) => {
+      try {
+        return storage.setItem(name, value);
+      } catch {
+        // fall through to the smaller version
+      }
+      const otherAccounts = Object.fromEntries(
+        Object.entries(value.state.otherAccounts).map(([id, copy]) => [id, { ...copy, knownCopies: {} }])
+      );
+      try {
+        return storage.setItem(name, { ...value, state: { ...value.state, knownCopies: {}, otherAccounts } });
+      } catch (e) {
+        console.error("This browser's storage is full: plans aren't being kept on this device", e);
+      }
+    },
+  };
+}
+
 export const usePlanStore = create<PlanStoreState>()(
   persist(
     (set, get) => ({
@@ -571,6 +640,8 @@ export const usePlanStore = create<PlanStoreState>()(
       userId: null,
       pendingSyncIds: [],
       savedUpdated: {},
+      knownCopies: {},
+      mergeNotices: [],
       lastUserId: null,
       otherAccounts: {},
       guestPlanIds: [],
@@ -828,7 +899,7 @@ export const usePlanStore = create<PlanStoreState>()(
         set((state) => {
           const p = state.plans[id];
           if (!p || !name.trim()) return state;
-          return { plans: { ...state.plans, [id]: { ...p, name: name.trim(), updated: Date.now() } } };
+          return { plans: { ...state.plans, [id]: { ...p, name: name.trim(), updated: editTime(p) } } };
         }),
 
       deletePlan: (id) =>
@@ -865,10 +936,11 @@ export const usePlanStore = create<PlanStoreState>()(
           const now = Date.now();
           incoming.forEach((pl) => {
             const id = uid();
-            // a JSON export predates Plan.slots the same way an old
+            // a JSON export can predate Plan.slots the same way an old
             // localStorage save might -- migratePlanToSlots gives it real,
             // correctly-remapped slots instead of an empty calendar
-            plans[id] = migratePlanToSlots({
+            // (and an older file can still hold the automatic St. Patrick's window)
+            plans[id] = planWithoutStPatricks(migratePlanToSlots({
               id,
               name: `${pl.name || "Imported"} (imported)`,
               home: pl.home && isKnownHome(pl.home) ? pl.home : NO_HOME,
@@ -879,9 +951,11 @@ export const usePlanStore = create<PlanStoreState>()(
               // public store action any caller could reach directly, so
               // this doesn't just trust whatever's on pl.placements.
               placements: sanitizePlacements(pl.placements),
+              // the file's own calendar: without it trips land on other dates
+              ...sanitizeCalendar(pl),
               created: now,
               updated: now,
-            });
+            }));
           });
           return { plans };
         }),
@@ -897,8 +971,9 @@ export const usePlanStore = create<PlanStoreState>()(
 
       setUserId: (userId) => set({ userId }),
 
-      mergeAccount: (userId, remotePlans) =>
+      mergeAccount: (userId, fetched, unreadable = []) =>
         set((state) => {
+          const remotePlans = fetched.filter(fromAccount);
           let s = withAccount(state, userId);
           const own = remotePlans.filter((p) => p.ownerId === userId).sort(newestFirst);
 
@@ -917,7 +992,24 @@ export const usePlanStore = create<PlanStoreState>()(
             };
           }
 
-          s = withRemotePlans(s, remotePlans, userId);
+          const skipped = [...unreadable];
+          s = withRemotePlans(s, remotePlans, userId, (p) => skipped.push(p));
+          // shared again, but unreadable: what's here can't be compared with it, so
+          // it's kept as a copy rather than still being called "no longer shared"
+          for (const { id } of skipped) {
+            const p = s.plans[id];
+            if (p?.sharingEnded !== undefined) s = { ...s, ...withOwnCopy(s, id, `${p.name} (my copy)`) };
+          }
+          const news = skipped
+            .map(({ id, name }) => ({
+              planId: id,
+              text: s.plans[id]
+                ? `"${name}" in your account couldn't be read, so changes you make here aren't saved to it. Nothing in it was changed or deleted. To keep working on the copy you see here, open Plans and choose Duplicate: the duplicate is saved as usual.`
+                : `"${name}" couldn't be read, so it isn't shown on this device. Nothing in it was changed or deleted.`,
+              unreadable: true as const,
+            }))
+            .filter((x) => !s.mergeNotices.some((m) => sameJson(m, x)));
+          if (news.length) s = { ...s, mergeNotices: [...s.mergeNotices, ...news] };
 
           // Rescue a first plan that could never be saved under the fixed id.
           const first = s.plans[DEFAULT_ID];
@@ -929,14 +1021,24 @@ export const usePlanStore = create<PlanStoreState>()(
 
           return {
             ...s,
-            savedUpdated: Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])),
+            knownCopies: Object.fromEntries(Object.entries(s.knownCopies).filter(([id]) => s.plans[id])),
+            savedUpdated: Object.fromEntries([
+              ...remotePlans.map((p) => [p.id, p.updated] as const),
+              // a skipped plan only waits to be saved if it was edited here
+              ...skipped.map(({ id }) => {
+                const local = s.plans[id];
+                const base = s.knownCopies[id]?.base;
+                return [id, local && base && sameContent(planContent(local), base) ? local.updated : -1] as const;
+              }),
+            ]),
             userId,
             lastUserId: userId,
             guestPlanIds: [],
           };
         }),
 
-      mergeRemote: (remotePlans) => {
+      mergeRemote: (fetched) => {
+        const remotePlans = fetched.filter(fromAccount);
         set((state) => ({
           ...withRemotePlans(state, remotePlans, state.userId),
           savedUpdated: { ...state.savedUpdated, ...Object.fromEntries(remotePlans.map((p) => [p.id, p.updated])) },
@@ -948,7 +1050,12 @@ export const usePlanStore = create<PlanStoreState>()(
         set((state) => {
           const p = state.plans[id];
           if (!p) return state;
-          const unsaved = state.pendingSyncIds.includes(id) || (state.savedUpdated[id] ?? p.updated) !== p.updated;
+          // the remembered copy knows best; the times alone miss an edit made
+          // just before the app was closed. It has no use after this.
+          const { [id]: last, ...knownCopies } = state.knownCopies;
+          const unsaved = last
+            ? !sameContent(planContent(p), last.base)
+            : state.pendingSyncIds.includes(id) || (state.savedUpdated[id] ?? p.updated) !== p.updated;
           return {
             plans: {
               ...state.plans,
@@ -961,6 +1068,8 @@ export const usePlanStore = create<PlanStoreState>()(
               },
             },
             pendingSyncIds: state.pendingSyncIds.filter((x) => x !== id),
+            knownCopies,
+            mergeNotices: state.mergeNotices.filter((n) => n.planId !== id || !n.unreadable),
           };
         }),
 
@@ -975,15 +1084,21 @@ export const usePlanStore = create<PlanStoreState>()(
         return newId;
       },
 
-      markSaved: (id, updated, patch) =>
+      markSending: (id, sent) =>
+        set((state) => ({ knownCopies: { ...state.knownCopies, [id]: { ...state.knownCopies[id], sent } } })),
+
+      markSaved: (id, copy, patch) =>
         set((state) => {
           const p = state.plans[id];
           if (!p) return state;
           return {
             plans: { ...state.plans, [id]: { ...p, ...patch } },
-            savedUpdated: { ...state.savedUpdated, [id]: updated },
+            savedUpdated: { ...state.savedUpdated, [id]: copy.updated },
+            knownCopies: { ...state.knownCopies, [id]: { base: planContent(copy) } },
           };
         }),
+
+      dismissMergeNotices: () => set({ mergeNotices: [] }),
 
       setPendingSync: (ids) => set((state) => (sameJson(state.pendingSyncIds, ids) ? state : { pendingSyncIds: ids })),
 
@@ -1000,11 +1115,11 @@ export const usePlanStore = create<PlanStoreState>()(
         set((state) => {
           const p = state.plans[id];
           if (!p) return state;
-          const { slots, placements, deletedAutoSlots } = recomputeSlots(p, semester);
+          const { slots, placements, deletedAutoSlots } = changeSemester(p, semester);
           return {
             plans: {
               ...state.plans,
-              [id]: { ...p, semester, slots, placements, deletedAutoSlots, updated: Date.now() },
+              [id]: { ...p, semester, slots, placements, deletedAutoSlots, updated: editTime(p) },
             },
           };
         }),
@@ -1019,7 +1134,7 @@ export const usePlanStore = create<PlanStoreState>()(
           const refs = local && !local.readOnly ? withRenamedPlan(state, plan.id, uid()) : state;
           return {
             ...refs,
-            plans: { ...refs.plans, [plan.id]: compareCopy(plan) },
+            plans: { ...refs.plans, [plan.id]: withoutAmounts(compareCopy(plan)) },
             guestPlanIds: state.userId ? state.guestPlanIds : [...new Set([...state.guestPlanIds, plan.id])],
           };
         }),
@@ -1053,9 +1168,10 @@ export const usePlanStore = create<PlanStoreState>()(
           // a friend's plan that isn't set up yet is theirs to set up
           const theirs = !!active?.ownerId && !!state.userId && active.ownerId !== state.userId;
           if (active && !theirs && !active.home && !active.semester && semester) {
-            const { slots, placements, deletedAutoSlots } = recomputeSlots(active, semester);
+            // nobody is asked here, so nothing may be dropped
+            const { slots, placements, deletedAutoSlots } = changeSemester(active, semester, true);
             const now = Date.now();
-            const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: now };
+            const filled = { ...active, home, semester, slots, placements, deletedAutoSlots, created: active.created || now, updated: editTime(active) };
             refs = { ...state, plans: { ...state.plans, [activeId]: filled } };
             // no longer a blank placeholder, so it needs an id of its own
             if (activeId === DEFAULT_ID) refs = withRenamedPlan(refs, DEFAULT_ID, uid());
@@ -1077,6 +1193,7 @@ export const usePlanStore = create<PlanStoreState>()(
       dismissPrivacyNotice: () => set({ privacyNoticeSeen: true }),
     }),
     {
+      storage: planStorage(),
       name: "activePlan",
       version: 6,
       partialize: (state) => ({
@@ -1084,6 +1201,8 @@ export const usePlanStore = create<PlanStoreState>()(
         activeId: state.activeId,
         compareIds: state.compareIds,
         pendingSyncIds: state.pendingSyncIds,
+        knownCopies: state.knownCopies,
+        mergeNotices: state.mergeNotices,
         lastUserId: state.lastUserId,
         otherAccounts: state.otherAccounts,
         guestPlanIds: state.guestPlanIds,
@@ -1108,6 +1227,19 @@ export const usePlanStore = create<PlanStoreState>()(
       //
       // version 5 -> 6: plans kept for Compare are stored one way (compareCopy).
       migrate: (persisted, version) => migratePersistedPlans(persisted, version),
+      // every load, whichever version (or older tab still open) saved it
+      merge: (persisted, current) => {
+        const saved = (persisted ?? {}) as Partial<PlanStoreState>;
+        const cleaned = withoutViewOnlyAmounts(saved);
+        strippedOnLoad = cleaned !== saved;
+        return { ...current, ...cleaned };
+      },
+      onRehydrateStorage: () => (state) => {
+        // Any change writes the store back to storage. Not after a failed load
+        // (no state), which would write over what couldn't be read. Loading can
+        // finish before usePlanStore exists, hence the wait.
+        if (state) queueMicrotask(() => strippedOnLoad && usePlanStore.setState({}));
+      },
     }
   )
 );

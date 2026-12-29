@@ -12,7 +12,9 @@ import { createPlanSync } from "@/lib/supabase/planSync";
 import { fetchUserSettings, saveUserSettings, rowToOnboardingValues } from "@/lib/supabase/settings";
 
 import { freeWeekends } from "@/lib/social/friends";
+import { clearProfileDraft } from "@/lib/social/profileDraft";
 import { syncFreeWeekends } from "@/lib/supabase/friends";
+import { termOf } from "@/lib/calc/semester";
 
 /** Mounted once in the root layout. Tracks Supabase auth state, merges local
  * plans into the account on sign-in (both plans you own and ones you
@@ -80,7 +82,7 @@ export default function AuthSync() {
                 host,
                 hostUniversity: "",
                 homeUniversity: "",
-                term: "spring",
+                term: termOf(defaultSemester),
                 semester: defaultSemester,
                 studyingInEurope: defaultStudyingInEurope,
                 currency: defaultCurrency,
@@ -144,6 +146,7 @@ export default function AuthSync() {
       onUser(session?.user ?? null);
       if (event === "SIGNED_OUT") {
         loadedFor = null;
+        clearProfileDraft();
         usePlanStore.getState().setUserId(null);
       }
     });

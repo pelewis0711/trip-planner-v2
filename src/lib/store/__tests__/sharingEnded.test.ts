@@ -173,10 +173,11 @@ describe("anything short of a clear answer changes nothing", () => {
 
   it("a plan that's still shared stays shared after a failed save", async () => {
     const a = await opened();
-    a.state.reply = (k) => (k === "update_plan_data" ? failed("500") : undefined);
+    a.state.reply = (k) => (["update_plan_data", "save_plan_if_unchanged"].includes(k) ? failed("500") : undefined);
     store().setBudget(200);
     await a.sync.save();
     expect(spring().sharingEnded).toBeUndefined();
+    expect(store().pendingSyncIds).toEqual(["p1"]); // it did fail
     a.state.reply = null;
     await a.sync.save();
     expect((await rows()).find((r) => r.id === "p1")!.data.budget).toBe(200);
