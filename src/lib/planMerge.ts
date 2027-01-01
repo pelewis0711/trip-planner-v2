@@ -7,7 +7,7 @@
 // whose change wasn't kept is told what it was. Never drop one silently.
 import { TRIPS } from "@/data/trips";
 import type { Slot } from "@/data/slots";
-import { rangesOverlap, sameRange, slotRange } from "@/lib/calc/changeSemester";
+import { rangesOverlap, sameRange, slotRange, uniqueNames } from "@/lib/calc/changeSemester";
 import type { Placement, Placements, SlotActuals, Stop } from "@/lib/calc/types";
 import { generateSlots, isBeyond } from "@/lib/calc/semester";
 import { planTime } from "@/lib/readPlanData";
@@ -447,7 +447,8 @@ export function mergePlanContent(
     budget: pick(each(c, (p) => p.budget ?? undefined), (b) => notify(changedTwice("The budget"), b)) ?? null,
     placements,
     semester,
-    slots,
+    // two devices can each have given a number to different days
+    slots: uniqueNames(slots, (s) => !!placements[s.id]?.stops.length, semester ?? undefined),
     deletedAutoSlots,
     // "never set" and the default mean the same: don't save a plan just for that
     useLivePrices: live === !!theirs.useLivePrices ? theirs.useLivePrices : live,

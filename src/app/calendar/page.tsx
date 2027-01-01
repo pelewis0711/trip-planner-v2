@@ -4,7 +4,8 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
 import { usePlanReady } from "@/lib/store/usePlanReady";
-import { getSlotsForPlan } from "@/lib/calc/semester";
+import { sharedDaysWarning } from "@/lib/calc/changeSemester";
+import { DEFAULT_SEMESTER, getSlotsForPlan } from "@/lib/calc/semester";
 import { nightsLeft, slotYear } from "@/lib/calc/dates";
 import { cutNotice } from "@/lib/calc/warnings";
 import { makeCtx } from "@/lib/calc/context";
@@ -226,6 +227,7 @@ function Calendar() {
                   key={slot.id}
                   slot={slot}
                   year={slotYear(slot, semester)}
+                  sharedDays={sharedDaysWarning(slot, slots, placements, semester ?? DEFAULT_SEMESTER)}
                   placement={placements[slot.id]}
                   ctx={ctx}
                   travelers={travelersFor(placements[slot.id], activePlan.defaultTravelers ?? 1)}

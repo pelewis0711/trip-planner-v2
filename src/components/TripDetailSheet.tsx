@@ -5,7 +5,8 @@ import Link from "next/link";
 import type { Trip } from "@/data/trips";
 import { getTripPhoto } from "@/lib/tripPhotos";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
-import { getSlotsForPlan } from "@/lib/calc/semester";
+import { sharedDaysWarning } from "@/lib/calc/changeSemester";
+import { DEFAULT_SEMESTER, getSlotsForPlan } from "@/lib/calc/semester";
 import { formatMoney } from "@/lib/calc/currency";
 import { TYPE_LABEL, TIER_LABEL, tierOf, tripLength, bestMonths } from "@/lib/tripDisplay";
 import TripPhoto from "./TripPhoto";
@@ -71,6 +72,11 @@ export default function TripDetailSheet({
     ? (chosenNights === null ? cutNotice(trip.n, trip.g, fits, slot) : null) ??
       backLate(slot, [...planned, draft], slotYear(slot, activePlan.semester))
     : null;
+  // the weekend being picked, or the one just added to
+  const checked = slot ?? slots.find((s) => s.id === addedTo?.slotId);
+  const sharedDays = checked
+    ? sharedDaysWarning(checked, slots, activePlan.placements, activePlan.semester ?? DEFAULT_SEMESTER)
+    : null;
 
   function handleAdd() {
     if (!slot) return;
@@ -103,6 +109,11 @@ export default function TripDetailSheet({
       {notice && (
         <p role="status" className="text-sm text-ink">
           {notice}
+        </p>
+      )}
+      {sharedDays && (
+        <p role="status" className="text-sm text-warning">
+          {sharedDays}
         </p>
       )}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5">

@@ -128,6 +128,28 @@ describe("the price in trip details", () => {
     await act(async () => root.unmount());
     container.remove();
   });
+
+  it("warns after adding a trip onto days another trip uses, and keeps both", async () => {
+    const first = weekend(2, 28);
+    store().addStop(first.id, "rome");
+    store().addSlot("Extra days", first.s, first.e, "special");
+    const extra = plan().slots!.find((s) => s.label === "Extra days")!;
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    const trip = TRIPS.find((t) => t.id === "vienna")!;
+    await act(async () => root.render(createElement(TripDetailSheet, { trip, onClose: () => {} })));
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="Weekend to add this trip to"]')!;
+    await act(async () => {
+      select.value = extra.id;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent!.trim() === "Add to weekend")!.click());
+    expect(container.textContent).toContain("Shares days with Rome");
+    expect(plan().placements[first.id].stops[0].tripId).toBe("rome");
+    expect(plan().placements[extra.id].stops[0].tripId).toBe("vienna");
+    await act(async () => root.unmount());
+    container.remove();
+  });
 });
 
 describe("the price range on Itinerary", () => {

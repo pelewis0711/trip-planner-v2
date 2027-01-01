@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_SEMESTER, generateSlots, type SemesterConfig } from "@/lib/calc/semester";
-import { changeSemester, semesterWarning, slotRange, weekendRows } from "@/lib/calc/changeSemester";
+import { changeSemester, rangesOverlap, semesterWarning, sharedDaysWarning, slotRange, weekendRows } from "@/lib/calc/changeSemester";
+import { mergePlanContent } from "@/lib/planMerge";
 import { smartDefaultSemester } from "@/lib/calc/onboarding";
 import { parsePlanFile } from "@/lib/planIO";
 import { slotsToBeLost, usePlanStore, type Plan } from "@/lib/store/plan";
@@ -451,5 +452,83 @@ describe("semester changes with a leave day", () => {
 
   it("still names a trip whose days are outside the new semester", () => {
     expect(lost({ start: "2027-03-14" })).toEqual(["munich"]);
+  });
+});
+
+describe("two slots on the same days", () => {
+  const post = S.breaks.filter((b) => b.kind === "post");
+  const spring = (start: string, end: string) => ({ ...S.breaks[0], start, end });
+  const later = { breaks: [spring("2027-03-20", "2027-03-28"), ...post] };
+  const labels = (p = plan()) => p.slots!.map((s) => s.label);
+  const unique = (p = plan()) => expect(new Set(labels(p)).size).toBe(labels(p).length);
+  const warning = (id: string) => sharedDaysWarning(plan().slots!.find((s) => s.id === id)!, plan().slots!, plan().placements, plan().semester!);
+  // the break on its new dates is a new slot, so its id carries them
+  const breakSlot = () => plan().slots!.find((s) => s.id.startsWith(`cb_${S.breaks[0].id}`) && s.date === "Mar 19–28")!;
+  let munich: string;
+
+  beforeEach(() => {
+    usePlanStore.setState(initial, true);
+    store().setOnboardingDefaults("Prague", { ...S, leaveDay: "fri", breaks: [spring("2027-03-29", "2027-04-04"), ...post] }, true, "USD");
+    munich = slotOn("Mar 19–21")!.id;
+    store().addStop(munich, "munich");
+    store().setActual(munich, "tr", 120);
+  });
+
+  it("keeps the saved trip as it was and gives no two slots one name", () => {
+    const slot = plan().slots!.find((s) => s.id === munich)!;
+    const saved = plan().placements[munich];
+    change(later);
+    expect(plan().slots!.find((s) => s.id === munich)).toMatchObject({ s: slot.s, e: slot.e, date: slot.date });
+    expect(plan().placements[munich]).toEqual(saved);
+    unique();
+    const once = plan().slots;
+    change(later);
+    expect(plan().slots).toEqual(once);
+  });
+
+  it("warns about a trip put on the same days, and still adds it", () => {
+    change(later);
+    const id = breakSlot().id;
+    expect(warning(id)).toContain("Munich");
+    store().addStop(id, "paris");
+    expect(trip(plan(), id)).toBe("paris");
+    expect(trip(plan(), munich)).toBe("munich");
+    expect(warning(munich)).toContain("Paris");
+  });
+
+  it("says nothing when no days are shared", () => {
+    expect(warning(munich)).toBeNull();
+  });
+
+  it.each(["thu", "sat", undefined] as const)("names stay unique and overlaps are warned with leave day %s", (leaveDay) => {
+    change(later);
+    change({ leaveDay });
+    unique();
+    for (const a of plan().slots!) {
+      const shares = plan().slots!.some((b) => b.id !== a.id && trip(plan(), b.id) && rangesOverlap(slotRange(a, plan().semester!), slotRange(b, plan().semester!)));
+      expect(warning(a.id) !== null).toBe(shares);
+    }
+  });
+
+  it("a second break over the trip keeps names unique", () => {
+    const week = { id: "x", label: "Spring break", start: "2027-03-13", end: "2027-03-19", kind: "break" as const };
+    change({ breaks: [...plan().semester!.breaks, week] });
+    unique();
+    expect(trip(plan(), munich)).toBe("munich");
+  });
+
+  it("two devices that each used the same number get different names", () => {
+    const base = plan();
+    const other = base.slots!.find((s) => s.date === "Apr 9–11")!.id;
+    const name = base.slots!.find((s) => s.id === munich)!.label;
+    const theirs = {
+      ...base,
+      slots: base.slots!.map((s) => (s.id === other ? { ...s, label: name } : s)),
+      placements: { ...base.placements, [other]: { stops: base.placements[munich].stops.map((x) => ({ ...x, tripId: "paris" })) } },
+    };
+    const merged = mergePlanContent(base, theirs, { base: { ...base, placements: {} } }, () => {});
+    const names = merged.slots!.map((s) => s.label);
+    expect(new Set(names).size).toBe(names.length);
+    expect(merged.placements[munich]).toEqual(base.placements[munich]);
   });
 });

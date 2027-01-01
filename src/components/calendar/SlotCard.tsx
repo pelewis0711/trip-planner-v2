@@ -34,6 +34,7 @@ export default function SlotCard({
   targeted,
   editMode,
   year,
+  sharedDays,
   onActivate,
   onDropTrip,
   onEdit,
@@ -52,6 +53,8 @@ export default function SlotCard({
   targeted?: boolean;
   editMode?: boolean;
   year: number;
+  /** Another trip is on some of these days. A warning only. */
+  sharedDays?: string | null;
   onActivate: () => void;
   onDropTrip: (tripId: string) => void;
   onEdit: () => void;
@@ -204,6 +207,7 @@ export default function SlotCard({
           ))}
         </ul>
       )}
+      {hasStops && sharedDays && <p className="mt-1.5 text-xs leading-snug text-warning">{sharedDays}</p>}
       <div className="mt-auto flex gap-2 pt-3">
         {armed ? (
           <button type="button" onClick={onActivate} className="btn btn-primary btn-sm flex-1">Add here</button>
