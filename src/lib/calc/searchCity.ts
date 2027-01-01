@@ -1,7 +1,7 @@
 // The place to type into a booking site for each trip whose title isn't one
 // ("Kraków + Auschwitz", "Black Forest"). For links and hotel searches only:
 // routing, estimates and live flight fares (airport codes) still go by the title.
-const SEARCH_CITY: Record<string, string> = {
+export const SEARCH_CITY: Record<string, string> = {
   "Cinque Terre": "La Spezia",
   "Dolomites (Bolzano)": "Bolzano",
   "Amalfi Coast": "Amalfi",
