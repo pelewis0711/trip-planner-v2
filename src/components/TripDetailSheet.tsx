@@ -16,7 +16,7 @@ import Stepper from "./ui/Stepper";
 import { pickedActivityTotal } from "@/lib/calc/activities";
 import { makeCtx } from "@/lib/calc/context";
 import { slotCosts, travelersFor } from "@/lib/calc/costs";
-import { nightsLeft } from "@/lib/calc/dates";
+import { nightsLeft, slotYear } from "@/lib/calc/dates";
 import { backLate, cutNotice } from "@/lib/calc/warnings";
 import type { Stop } from "@/lib/calc/types";
 
@@ -69,7 +69,7 @@ export default function TripDetailSheet({
   const allActivities = trip.a.reduce((n, [, p]) => n + p, 0);
   const notice = slot
     ? (chosenNights === null ? cutNotice(trip.n, trip.g, fits, slot) : null) ??
-      backLate(slot, [...planned, draft], Number(activePlan.semester?.start.slice(0, 4)) || undefined)
+      backLate(slot, [...planned, draft], slotYear(slot, activePlan.semester))
     : null;
 
   function handleAdd() {

@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
 import { usePlanReady } from "@/lib/store/usePlanReady";
 import { getSlotsForPlan } from "@/lib/calc/semester";
-import { nightsLeft } from "@/lib/calc/dates";
+import { nightsLeft, slotYear } from "@/lib/calc/dates";
 import { cutNotice } from "@/lib/calc/warnings";
 import { makeCtx } from "@/lib/calc/context";
 import { travelersFor } from "@/lib/calc/costs";
@@ -37,7 +37,6 @@ function Calendar() {
   const activePlan = useActivePlan();
   const { home, bag, placements, semester } = activePlan;
   const slots = useMemo(() => getSlotsForPlan(activePlan), [activePlan]);
-  const year = semester ? Number(semester.start.slice(0, 4)) : 2027;
   const addStop = usePlanStore((s) => s.addStop);
   const removeStop = usePlanStore((s) => s.removeStop);
   const clearAll = usePlanStore((s) => s.clearAll);
@@ -226,7 +225,7 @@ function Calendar() {
                 <SlotCard
                   key={slot.id}
                   slot={slot}
-                  year={year}
+                  year={slotYear(slot, semester)}
                   placement={placements[slot.id]}
                   ctx={ctx}
                   travelers={travelersFor(placements[slot.id], activePlan.defaultTravelers ?? 1)}
@@ -246,7 +245,7 @@ function Calendar() {
               {editDates &&
                 (adding ? (
                   <NewSlotForm
-                    min={semester?.start ?? `${year}-01-01`}
+                    min={semester?.start ?? "2027-01-01"}
                     onCancel={() => setAdding(false)}
                     onAdd={(label, start, end) => {
                       addSlot(label, start, end, "weekend");
@@ -269,7 +268,7 @@ function Calendar() {
               placements={placements}
               armed={!!armedId}
               targetId={targetId}
-              year={year}
+              semester={semester}
               tripName={(id) => ctx.tripOf(id)?.n ?? "?"}
               onActivate={pickDay}
               onDropTrip={place}
@@ -278,7 +277,7 @@ function Calendar() {
         </div>
       </div>
 
-      {editingSlot && <EditModal slot={editingSlot} ctx={ctx} year={year} onClose={() => setEditingSlotId(null)} />}
+      {editingSlot && <EditModal slot={editingSlot} ctx={ctx} year={slotYear(editingSlot, semester)} onClose={() => setEditingSlotId(null)} />}
     </div>
   );
 }

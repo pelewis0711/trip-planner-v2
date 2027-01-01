@@ -7,7 +7,8 @@ import type { Slot } from "@/data/slots";
 import type { Placements } from "./types";
 import type { PlannerCtx } from "./context";
 import { slotCosts, travelersFor, type SlotCosts, type GrandTotals } from "./costs";
-import { stopDates, legDateFor, iso, type StopDates } from "./dates";
+import { stopDates, legDateFor, iso, slotYear, type StopDates } from "./dates";
+import type { SemesterConfig } from "./semester";
 import { legKey, type LivePrice } from "@/lib/store/livePrices";
 
 export function iataFor(cityName: string): string | undefined {
@@ -74,13 +75,13 @@ export function liveSlotCosts(
   slot: Slot | undefined,
   stops: Placements[string]["stops"],
   ctx: PlannerCtx,
-  year: number,
+  semester: SemesterConfig | undefined,
   livePrices: Record<string, LivePrice>,
   travelers: number
 ): LiveSlotCosts {
   const costs = slotCosts(slotId, stops, ctx, travelers);
   if (!slot) return { ...costs, liveLegIndexes: new Set() };
-  const sd = stopDates(slot, stops, year);
+  const sd = stopDates(slot, stops, slotYear(slot, semester));
   const legInfos = flightLegInfos(costs.legs, sd, stops.length);
   return applyLivePrices(costs, legInfos, livePrices);
 }
@@ -92,7 +93,7 @@ export function liveAdjustedGrandTotals(
   placements: Placements,
   ctx: PlannerCtx,
   slots: Slot[],
-  year: number,
+  semester: SemesterConfig | undefined,
   livePrices: Record<string, LivePrice>,
   defaultTravelers = 1
 ): GrandTotals {
@@ -102,7 +103,7 @@ export function liveAdjustedGrandTotals(
   for (const id in placements) {
     const stops = placements[id].stops;
     const travelers = travelersFor(placements[id], defaultTravelers);
-    const c = liveSlotCosts(id, slotById.get(id), stops, ctx, year, livePrices, travelers);
+    const c = liveSlotCosts(id, slotById.get(id), stops, ctx, semester, livePrices, travelers);
     g.act += c.act;
     g.food += c.food;
     g.lodg += c.lodg;

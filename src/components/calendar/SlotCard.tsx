@@ -6,6 +6,7 @@ import type { Placement } from "@/lib/calc/types";
 import type { PlannerCtx } from "@/lib/calc/context";
 import { slotCosts } from "@/lib/calc/costs";
 import { slotWarnings } from "@/lib/calc/warnings";
+import { crossesNewYear } from "@/lib/calc/dates";
 import { usePlanStore } from "@/lib/store/plan";
 import { formatMoney } from "@/lib/calc/currency";
 import TripPhoto from "@/components/TripPhoto";
@@ -73,7 +74,7 @@ export default function SlotCard({
 
   if (editMode) {
     const startValue = toDateValue(year, slot.s);
-    const endValue = toDateValue(year, slot.e);
+    const endValue = toDateValue(crossesNewYear(slot) ? year + 1 : year, slot.e);
     const setDates = (change: Partial<Pick<Slot, "s" | "e">>) => {
       const next = { s: slot.s, e: slot.e, ...draft, ...change };
       if (endsBeforeStart(next)) return setDraft(next);

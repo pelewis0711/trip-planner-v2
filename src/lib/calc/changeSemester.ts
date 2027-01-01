@@ -9,6 +9,7 @@
 import { TRIPS } from "@/data/trips";
 import { LEGACY_SLOTS, type Slot } from "@/data/slots";
 import type { Placements } from "./types";
+import { slotYear } from "./dates";
 import type { Plan } from "@/lib/store/plan";
 import { generateSlots, isBeyond, type SemesterConfig } from "./semester";
 
@@ -37,14 +38,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** A slot only stores month and day: its full dates, in the year that puts it
  * in the semester (or nearest to it). */
 export function slotRange(slot: Pick<Slot, "s" | "e">, semester: SemesterConfig): Range {
-  const from = Date.parse(semester.start);
-  const to = Date.parse(semester.end);
-  const first = Number(semester.start.split("-")[0]);
-  const distance = (y: number) => {
-    const t = Date.UTC(y, slot.s[0] - 1, slot.s[1]);
-    return Math.max(0, from - t, t - to);
-  };
-  const year = [first, first + 1, first - 1].reduce((best, y) => (distance(y) < distance(best) ? y : best));
+  const year = slotYear(slot, semester);
   const endYear = slot.e[0] < slot.s[0] ? year + 1 : year;
   return { start: `${String(year).padStart(4, "0")}-${pad(slot.s[0])}-${pad(slot.s[1])}`, end: `${String(endYear).padStart(4, "0")}-${pad(slot.e[0])}-${pad(slot.e[1])}` };
 }

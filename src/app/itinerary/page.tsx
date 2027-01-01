@@ -44,9 +44,8 @@ export default function ItineraryPage() {
   if (!home && !semester) return <SetupPrompt>Costs and dates here come from your own program.</SetupPrompt>;
 
   const travelers = defaultTravelers ?? 1;
-  const year = semester ? Number(semester.start.slice(0, 4)) : 2027;
   const g = useLivePrices
-    ? liveAdjustedGrandTotals(placements, ctx, slots, year, livePrices, travelers)
+    ? liveAdjustedGrandTotals(placements, ctx, slots, semester, livePrices, travelers)
     : grandTotals(placements, ctx, travelers);
 
   if (g.count === 0) {
@@ -160,7 +159,7 @@ export default function ItineraryPage() {
             placement={placements[slot.id]}
             ctx={ctx}
             travelers={travelersFor(placements[slot.id], travelers)}
-            year={year}
+            semester={semester}
             useLive={!!useLivePrices}
           />
         ))}

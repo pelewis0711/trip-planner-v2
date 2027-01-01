@@ -8,7 +8,9 @@ import { TRIPS } from "@/data/trips";
 import { bookingComUrl, googleFlightsUrl } from "@/lib/calc/booking";
 import { makeCtx } from "@/lib/calc/context";
 import { blendedTotals, slotCosts, travelersFor, tripPriceRange } from "@/lib/calc/costs";
-import { iso, legDateFor, nightsLeft, slotSpanDays, stopDates } from "@/lib/calc/dates";
+import { iso, legDateFor, nightsLeft, slotSpanDays, slotYear, stopDates } from "@/lib/calc/dates";
+import MonthGrid from "@/components/calendar/MonthGrid";
+import { buildXlsxSheets } from "@/lib/excel";
 import { formatMoney } from "@/lib/calc/currency";
 import { generateSlots, type LeaveDay, type SemesterConfig } from "@/lib/calc/semester";
 import { backLate, cutNotice } from "@/lib/calc/warnings";
@@ -166,5 +168,67 @@ describe("a break over New Year", () => {
     expect(nightsLeft(slot, stops)).toBe(15);
     expect(backLate(slot, stops, 2026)).toBeNull();
     expect(backLate(slot, [{ ...stops[0], nights: 19 }], 2026)).toBe("Gets you back Wednesday, Jan 6.");
+  });
+});
+
+describe("a January weekend in a fall semester", () => {
+  const fall: SemesterConfig = { start: "2026-09-07", end: "2027-01-29", breaks: [], leaveDay: "fri" };
+  const januaryWeekend = () => {
+    usePlanStore.setState(initial, true);
+    store().setOnboardingDefaults("Prague", fall, true, "USD");
+    const slot = weekend(1, 10);
+    store().addStop(slot.id, "rome");
+    return { slot, placement: plan().placements[slot.id] };
+  };
+  const render = async (element: ReturnType<typeof createElement>, check: (el: HTMLElement) => void) => {
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => root.render(element));
+    check(container);
+    await act(async () => root.unmount());
+    container.remove();
+  };
+
+  it("takes the next year, also for a saved plan without a leave day", () => {
+    const { slot } = januaryWeekend();
+    expect(slotYear(slot, fall)).toBe(2027);
+    expect(slotYear(slot, { start: fall.start, end: fall.end, breaks: [] })).toBe(2027);
+    expect(slotYear(weekend(9, 13), fall)).toBe(2026);
+    expect(slotYear(slot)).toBe(2027);
+  });
+
+  it("shows the right weekday, booking dates and return day", async () => {
+    const { slot, placement } = januaryWeekend();
+    const stops = [{ ...placement.stops[0], nights: 3 }];
+    expect(backLate(slot, stops, slotYear(slot, fall))).toBe("Gets you back Monday, Jan 11.");
+    const ctx = makeCtx("Prague", plan().bag);
+    await render(createElement(SlotItinerary, { slot, placement: { ...placement, stops }, ctx, travelers: 1, semester: fall }), (el) => {
+      const links = [...el.querySelectorAll("a")].map((a) => decodeURIComponent(a.href)).join(" ");
+      expect(el.textContent).toContain("Fri, Jan 8");
+      expect(el.textContent).toContain("Gets you back Monday, Jan 11.");
+      expect(links).toContain("2027-01-08");
+      expect(links).not.toContain("2026");
+    });
+  });
+
+  it("puts January 2027 after December 2026 on the calendar", async () => {
+    januaryWeekend();
+    const props = { slots: plan().slots!, placements: plan().placements, armed: false, targetId: null, semester: fall, tripName: (id: string) => id, onActivate: () => {}, onDropTrip: () => {} };
+    await render(createElement(MonthGrid, props), (el) => {
+      const months = [...el.querySelectorAll("h3")].map((h) => h.textContent);
+      expect(months.slice(-2)).toEqual(["December 2026", "January 2027"]);
+      expect(el.querySelector('[aria-label^="January 8,"]')?.getAttribute("aria-label")).toContain("rome");
+    });
+  });
+
+  it("fills the spreadsheet month view through January", () => {
+    januaryWeekend();
+    const { cal } = buildXlsxSheets(plan());
+    const rows = cal.map((r) => String(r[0]));
+    expect(rows[0]).toContain("2026–2027");
+    expect(rows).toContain("September 2026");
+    expect(rows).toContain("January 2027");
+    const january = cal.slice(rows.indexOf("January 2027"));
+    expect(january.flat().some((c) => String(c).startsWith("8 · "))).toBe(true);
   });
 });

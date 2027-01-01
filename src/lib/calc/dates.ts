@@ -2,6 +2,26 @@
 // (reference-v1-app.html:1117-1148). Dates assume departure on slot start.
 import type { Slot } from "@/data/slots";
 import type { Stop } from "./types";
+import type { SemesterConfig } from "./semester";
+
+/** Whether a slot ends in the year after it starts (a break over New Year). */
+export function crossesNewYear(slot: Pick<Slot, "s" | "e">): boolean {
+  return slot.s[0] - slot.e[0] > 6;
+}
+
+/** The year of a slot's first day: the one that puts it inside the semester,
+ * or nearest to it. 2027 without a semester. */
+export function slotYear(slot: Pick<Slot, "s">, semester?: SemesterConfig): number {
+  if (!semester) return 2027;
+  const from = Date.parse(semester.start);
+  const to = Date.parse(semester.end);
+  const first = Number(semester.start.split("-")[0]);
+  const distance = (y: number) => {
+    const t = Date.UTC(y, slot.s[0] - 1, slot.s[1]);
+    return Math.max(0, from - t, t - to);
+  };
+  return [first, first + 1, first - 1].reduce((best, y) => (distance(y) < distance(best) ? y : best));
+}
 
 export const MO_SHORT: Record<number, string> = {
   1: "Jan", 2: "Feb", 3: "Mar", 4: "Apr", 5: "May", 6: "Jun",

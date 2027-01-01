@@ -8,7 +8,8 @@ import { actualEntered, blendedSlot, slotActuals, slotCosts, tripPriceRange } fr
 import { pickedActivities } from "@/lib/calc/activities";
 import { slotWarnings } from "@/lib/calc/warnings";
 import { daysOf, foodTiers, lodgingTiers } from "@/lib/calc/cost";
-import { iso, legDateFor, niceDay, stopDates } from "@/lib/calc/dates";
+import { iso, legDateFor, niceDay, slotYear, stopDates } from "@/lib/calc/dates";
+import type { SemesterConfig } from "@/lib/calc/semester";
 import {
   airbnbUrl,
   bookingComUrl,
@@ -35,16 +36,17 @@ export default function SlotItinerary({
   placement,
   ctx,
   travelers,
-  year = 2027,
+  semester,
   useLive = false,
 }: {
   slot: Slot;
   placement: Placement;
   ctx: PlannerCtx;
   travelers: number;
-  year?: number;
+  semester?: SemesterConfig;
   useLive?: boolean;
 }) {
+  const year = slotYear(slot, semester);
   const setActual = usePlanStore((s) => s.setActual);
   const currency = usePlanStore((s) => s.defaultCurrency);
   const money = (n: number) => formatMoney(n, currency);
@@ -52,7 +54,7 @@ export default function SlotItinerary({
 
   const stops = placement.stops;
   const costs = useLive
-    ? liveSlotCosts(slot.id, slot, stops, ctx, year, livePrices, travelers)
+    ? liveSlotCosts(slot.id, slot, stops, ctx, semester, livePrices, travelers)
     : { ...slotCosts(slot.id, stops, ctx, travelers), liveLegIndexes: new Set<number>() };
   const warnings = slotWarnings(slot, stops, costs.legs, ctx.tripOf, year);
   const sd = stopDates(slot, stops, year);
