@@ -3,7 +3,7 @@ import type { Trip } from "@/data/trips";
 import type { Placement, Placements, SlotActuals, Stop } from "./types";
 import type { PlannerCtx } from "./context";
 import { CI_BASE, daysOf, foodTiers, lodgingTiers } from "./cost";
-import { legEstimate, routeLegs } from "./routing";
+import { routeLegs } from "./routing";
 import { pricedLegs, type PricedLeg } from "./pricing";
 import { pickedActivityTotal } from "./activities";
 
@@ -72,30 +72,26 @@ export interface PriceRange {
 // solo (Phase 8): a trip isn't placed on any slot yet, so there's no real
 // group size to use -- catalog browsing always shows the per-person-alone
 // number, same as before Phase 8.
-export function tripPriceRange(t: Trip, ctx: PlannerCtx): PriceRange {
-  let base = 0;
-  base += 2 * legEstimate(ctx.homeCoord, ctx.coordsOf(t.id)).cost;
-  base += foodTiers(t.ci)[0][1] * daysOf(t.g);
-  base += lodgingTiers(t.ci, 1)[0][1] * t.g;
-
+export function tripPriceRange(
+  t: Trip,
+  ctx: PlannerCtx,
+  { travelers = 1, nights = t.g, slotId = "" }: { travelers?: number; nights?: number; slotId?: string } = {}
+): PriceRange {
+  // The same sum the calendar runs, so a card and the weekend it becomes agree.
+  const stop: Stop = { tripId: t.id, nights, act: [], sig: [], l: 0, fd: 0 };
+  const floor = slotCosts(slotId, [stop], ctx, travelers).total;
   const allActivities = t.a.reduce((s, [, price]) => s + price, 0);
-  return { floor: base, ceiling: base + allActivities };
+  return { floor, ceiling: floor + allActivities };
 }
 
-// A single placed stop's "current total" -- same solo-round-trip shape as
-// tripPriceRange (so it's directly comparable to that floor/ceiling), but
-// using the stop's actually-selected lodging/food tiers and checked
-// activities instead of always the cheapest tier / nothing. Shown next to
-// the range so a placed trip reads as "$340 of $210-$480", not just a range.
-// `travelers` is per-person (Phase 8) -- multiply by it at the call site for
-// the group total.
-export function stopCurrentEstimate(t: Trip, st: Stop, ctx: PlannerCtx, travelers: number): number {
-  let s = 0;
-  s += 2 * legEstimate(ctx.homeCoord, ctx.coordsOf(t.id)).cost;
-  s += foodTiers(t.ci)[st.fd][1] * daysOf(st.nights);
-  s += lodgingTiers(t.ci, travelers)[st.l][1] * st.nights;
-  s += pickedActivityTotal(t, st.act);
-  return s;
+export function stopCurrentEstimate(
+  t: Trip,
+  st: Stop,
+  ctx: PlannerCtx,
+  travelers: number,
+  slotId = ""
+): number {
+  return slotCosts(slotId, [{ ...st, tripId: t.id }], ctx, travelers).total;
 }
 
 export interface GrandTotals {

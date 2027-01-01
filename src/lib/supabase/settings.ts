@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { withoutStPatricks, type SemesterConfig } from "@/lib/calc/semester";
+import { DEFAULT_LEAVE_DAY, withoutStPatricks, type SemesterConfig } from "@/lib/calc/semester";
 import type { Currency, OnboardingResult, OnboardingValues } from "@/components/onboarding/OnboardingFlow";
 
 export interface UserSettingsRow {
@@ -19,14 +19,16 @@ export interface UserSettingsRow {
 }
 
 export function rowToOnboardingValues(row: UserSettingsRow): OnboardingValues {
+  // Phase 25: saved settings from before the change may still carry the
+  // old automatic St. Patrick's window -- new plans are seeded from this.
+  const semester = withoutStPatricks(row.default_semester);
   return {
     host: { city: row.home_city, country: row.home_country, lat: row.home_lat, lon: row.home_lon },
     hostUniversity: row.host_university ?? "",
     homeUniversity: row.home_university ?? "",
     term: row.term,
-    // Phase 25: saved settings from before the change may still carry the
-    // old automatic St. Patrick's window -- new plans are seeded from this.
-    semester: withoutStPatricks(row.default_semester),
+    // settings saved without a leave day get the one the form already shows
+    semester: { ...semester, leaveDay: semester.leaveDay ?? DEFAULT_LEAVE_DAY },
     studyingInEurope: row.studying_in_europe,
     currency: row.currency,
   };

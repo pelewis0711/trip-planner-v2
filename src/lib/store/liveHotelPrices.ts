@@ -1,5 +1,6 @@
 "use client";
 
+import { searchCity } from "@/lib/calc/searchCity";
 import { create } from "zustand";
 
 export interface LiveHotelPrice {
@@ -44,7 +45,7 @@ export const useLiveHotelPriceStore = create<LiveHotelPriceState>((set, get) => 
 
     set((s) => ({ loading: { ...s.loading, [key]: true } }));
     try {
-      const params = new URLSearchParams({ city, checkIn, checkOut, guests: String(guests), tier });
+      const params = new URLSearchParams({ city: searchCity(city), checkIn, checkOut, guests: String(guests), tier });
       if (opts?.refresh) params.set("refresh", "1");
       const res = await fetch(`/api/hotels/price?${params}`);
       const data = await res.json();

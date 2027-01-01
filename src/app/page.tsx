@@ -94,7 +94,7 @@ export default function OverviewPage() {
                   <span className="min-w-0">
                     <span className="font-semibold text-ink">{t.n}</span> <span className="text-sm text-muted">{t.c}, {Math.round(km)} km</span>
                   </span>
-                  <span className="shrink-0 text-sm text-ink tabular-nums">from {formatMoney(tripPriceRange(t, ctx).floor, currency)}</span>
+                  <span className="shrink-0 text-sm text-ink tabular-nums">from {formatMoney(tripPriceRange(t, ctx, { travelers: defaultTravelers ?? 1 }).floor, currency)}</span>
                 </Link>
               </li>
             ))}

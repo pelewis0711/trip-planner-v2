@@ -167,7 +167,6 @@ export default function ActivitySearch({
         <TripDetailSheet
           key={`${sheet.trip.id}-${sheet.picked.join(",")}`}
           trip={sheet.trip}
-          {...priceRange(sheet.trip)}
           initialPicked={sheet.picked}
           onClose={() => setSheet(null)}
         />

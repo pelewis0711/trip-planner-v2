@@ -8,7 +8,8 @@ import { actualEntered, blendedSlot, slotActuals, slotCosts, tripPriceRange } fr
 import { pickedActivities } from "@/lib/calc/activities";
 import { slotWarnings } from "@/lib/calc/warnings";
 import { daysOf, foodTiers, lodgingTiers } from "@/lib/calc/cost";
-import { iso, legDateFor, nice, stopDates } from "@/lib/calc/dates";
+import { iso, legDateFor, niceDay, slotYear, stopDates } from "@/lib/calc/dates";
+import type { SemesterConfig } from "@/lib/calc/semester";
 import {
   airbnbUrl,
   bookingComUrl,
@@ -35,16 +36,17 @@ export default function SlotItinerary({
   placement,
   ctx,
   travelers,
-  year = 2027,
+  semester,
   useLive = false,
 }: {
   slot: Slot;
   placement: Placement;
   ctx: PlannerCtx;
   travelers: number;
-  year?: number;
+  semester?: SemesterConfig;
   useLive?: boolean;
 }) {
+  const year = slotYear(slot, semester);
   const setActual = usePlanStore((s) => s.setActual);
   const currency = usePlanStore((s) => s.defaultCurrency);
   const money = (n: number) => formatMoney(n, currency);
@@ -52,9 +54,9 @@ export default function SlotItinerary({
 
   const stops = placement.stops;
   const costs = useLive
-    ? liveSlotCosts(slot.id, slot, stops, ctx, year, livePrices, travelers)
+    ? liveSlotCosts(slot.id, slot, stops, ctx, semester, livePrices, travelers)
     : { ...slotCosts(slot.id, stops, ctx, travelers), liveLegIndexes: new Set<number>() };
-  const warnings = slotWarnings(slot, stops, costs.legs, ctx.tripOf);
+  const warnings = slotWarnings(slot, stops, costs.legs, ctx.tripOf, year);
   const sd = stopDates(slot, stops, year);
   const multi = stops.length > 1;
   const actuals = slotActuals(placement);
@@ -62,7 +64,7 @@ export default function SlotItinerary({
 
   const cities = stops.flatMap((st, i) => {
     const t = ctx.tripOf(st.tripId);
-    return t ? [{ st, t, d: sd[i], range: tripPriceRange(t, ctx) }] : [];
+    return t ? [{ st, t, d: sd[i], range: tripPriceRange(t, ctx, { travelers, nights: st.nights, slotId: slot.id }) }] : [];
   });
   const legs = costs.legs.map((l, i) => ({ ...l, d: legDateFor(sd, stops.length, costs.legs.length, i) }));
   const flights = legs.filter((l) => l.mode === "flight");
@@ -85,7 +87,6 @@ export default function SlotItinerary({
           step="any"
           value={toInput(actuals[key], currency)}
           onChange={(e) => setActual(slot.id, key, fromInput(e.target.value, currency))}
-          placeholder={toInput(Math.round(estimate), currency)}
           aria-label={`Price you booked ${title.toLowerCase()} for, ${slot.label}`}
           className="field field-sm w-24 text-right tabular-nums"
         />
@@ -198,7 +199,7 @@ export default function SlotItinerary({
               {flights.map((l, i) => (
                 <div key={i} className="flex flex-wrap items-center gap-x-2">
                   <Ext href={googleFlightsUrl(l.from, l.to, l.d)}>
-                    {l.from} to {l.to}{l.d ? `, ${nice(l.d)}` : ""}
+                    {l.from} to {l.to}{l.d ? `, ${niceDay(l.d)}` : ""}
                   </Ext>
                   <LiveFlightPrice from={l.from} to={l.to} date={l.d} />
                 </div>
@@ -209,7 +210,7 @@ export default function SlotItinerary({
           {trains.length > 0 && (
             <BookRow title="Trains, buses">
               <Links
-                lead={trains.map((l) => `${l.from} to ${l.to}${l.d ? `, ${nice(l.d)}` : ""}`).join("; ")}
+                lead={trains.map((l) => `${l.from} to ${l.to}${l.d ? `, ${niceDay(l.d)}` : ""}`).join("; ")}
                 links={[["Omio", STATIC_LINKS.omio], ["Trainline", STATIC_LINKS.trainline], ["FlixBus", STATIC_LINKS.flixbus]]}
               />
             </BookRow>
@@ -222,7 +223,7 @@ export default function SlotItinerary({
                 return (
                   <Links
                     key={i}
-                    lead={`${t.n}, ${nice(d.in)} to ${nice(d.out)}`}
+                    lead={`${t.n}, ${niceDay(d.in)} to ${niceDay(d.out)}`}
                     links={[["Hostelworld", hostelworldUrl(t.n, a, b, travelers)], ["Booking.com", bookingComUrl(t.n, a, b, travelers)], ["Airbnb", airbnbUrl(t.n, a, b, travelers)]]}
                   />
                 );

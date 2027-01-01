@@ -9,6 +9,7 @@
 import { TRIPS } from "@/data/trips";
 import { LEGACY_SLOTS, type Slot } from "@/data/slots";
 import type { Placements } from "./types";
+import { slotYear } from "./dates";
 import type { Plan } from "@/lib/store/plan";
 import { generateSlots, isBeyond, type SemesterConfig } from "./semester";
 
@@ -37,14 +38,7 @@ const pad = (n: number) => String(n).padStart(2, "0");
 /** A slot only stores month and day: its full dates, in the year that puts it
  * in the semester (or nearest to it). */
 export function slotRange(slot: Pick<Slot, "s" | "e">, semester: SemesterConfig): Range {
-  const from = Date.parse(semester.start);
-  const to = Date.parse(semester.end);
-  const first = Number(semester.start.split("-")[0]);
-  const distance = (y: number) => {
-    const t = Date.UTC(y, slot.s[0] - 1, slot.s[1]);
-    return Math.max(0, from - t, t - to);
-  };
-  const year = [first, first + 1, first - 1].reduce((best, y) => (distance(y) < distance(best) ? y : best));
+  const year = slotYear(slot, semester);
   const endYear = slot.e[0] < slot.s[0] ? year + 1 : year;
   return { start: `${String(year).padStart(4, "0")}-${pad(slot.s[0])}-${pad(slot.s[1])}`, end: `${String(endYear).padStart(4, "0")}-${pad(slot.e[0])}-${pad(slot.e[1])}` };
 }
@@ -53,6 +47,43 @@ export const sameRange = (a: Range, b: Range) => a.start === b.start && a.end ==
 export const rangesOverlap = (a: Range, b: Range) => a.start <= b.end && b.start <= a.end;
 
 const byDate = (a: Slot, b: Slot) => a.s[0] - b.s[0] || a.s[1] - b.s[1] || a.e[0] - b.e[0] || a.e[1] - b.e[1] || (a.id < b.id ? -1 : 1);
+
+/** No two slots share a name the app gave them: a weekend's number or a break's
+ * name. A `fixed` or hand-made slot keeps its name and the others move on to a
+ * free one. Names the student typed are left alone, and only names change,
+ * never order, dates or ids. */
+export function uniqueNames(slots: Slot[], fixed: (s: Slot) => boolean, semester?: SemesterConfig): Slot[] {
+  const breakNames = new Set(semester?.breaks.map((b) => b.label));
+  const automatic = (s: Slot) => !isCustomSlot(s.id) && (/^Weekend \d+$/.test(s.label) || breakNames.has(s.label));
+  const used = new Set(slots.filter((s) => !automatic(s)).map((s) => s.label));
+  const names = new Map<Slot, string>();
+  const inDateOrder = [...slots].sort(byDate);
+  for (const slot of [...inDateOrder.filter(fixed), ...inDateOrder.filter((s) => !fixed(s))]) {
+    if (!automatic(slot)) continue;
+    const numbered = /^Weekend (\d+)$/.exec(slot.label);
+    let label = slot.label;
+    for (let n = numbered ? Number(numbered[1]) + 1 : 2; used.has(label); n++)
+      label = numbered ? `Weekend ${n}` : `${slot.label} ${n}`;
+    used.add(label);
+    if (label !== slot.label) names.set(slot, label);
+  }
+  return slots.map((s) => (names.has(s) ? { ...s, label: names.get(s)! } : s));
+}
+
+/** The other slots with a trip on any of the days `slot` covers. Only for
+ * warning the student: nothing is blocked or removed. */
+export function sharedDaysWarning(slot: Slot, slots: Slot[], placements: Placements, semester: SemesterConfig): string | null {
+  const days = slotRange(slot, semester);
+  const others = slots.filter(
+    (s) => s.id !== slot.id && !!placements[s.id]?.stops.length && rangesOverlap(days, slotRange(s, semester))
+  );
+  if (!others.length) return null;
+  const names = others.map((s) => {
+    const trips = placements[s.id].stops.map((stop) => TRIP_NAME.get(stop.tripId) ?? "a trip");
+    return `${trips.join(" and ")} (${s.label}, ${s.date})`;
+  });
+  return `Shares days with ${names.join(" and ")}.`;
+}
 
 /** The plan's calendar for `semester`. Only `lost` trips and `lostNotes` are dropped, so ask the
  * student first (semesterWarning); `keepLost` keeps those too, for when nobody
@@ -87,10 +118,14 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
    * number it was made from, so it's checked last. */
   const madeFrom = (o: Dated) =>
     generatedBefore.find((g) => sameRange(g.on, o.on)) ??
-    generatedBefore.find((g) => g.slot.kind === "weekend" && g.slot.label === o.slot.label) ??
+    generatedBefore.find((g) => g.slot.kind === "weekend" && g.slot.label === o.slot.label && !inUse(g)) ??
     generatedBefore.find((g) => datedId(g) === o.slot.id) ??
     generatedBefore.find((g) => g.slot.id === o.slot.id && !inUse(g));
-  const isRenamed = (o: Dated) => !/^Weekend \d+$/.test(o.slot.label) && madeFrom(o)?.slot.label !== o.slot.label;
+  // a number added to tell two breaks apart isn't the student's wording
+  const isRenamed = (o: Dated) => {
+    const made = madeFrom(o)?.slot.label;
+    return !/^Weekend \d+$/.test(o.slot.label) && made !== o.slot.label && made !== o.slot.label.replace(/ \d+$/, "");
+  };
 
   /** `o` is `g` in the new calendar; `ownDates` if the student set its dates. */
   const claim = (o: Dated, g: Dated, ownDates: boolean) => {
@@ -130,12 +165,21 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
       else if (g && rangesOverlap(g.on, o.on)) claim(o, g, false);
     }
   }
+  // With a leave day, a break takes over the weekends it touches and changing the
+  // day shifts every weekend. A trip or note whose days are still in the semester
+  // stays exactly as it was.
+  const hasLeaveDay = !!(plan.semester?.leaveDay || semester.leaveDay);
+  const held: Dated[] = [];
+  const heldIds = new Set<string>();
   for (const o of open) {
     const { slot, on } = o;
     const wroteOn = !!slot.note || (!!plan.semester && isRenamed(o));
     const ownDates = !generatedBefore.some((g) => sameRange(g.on, on)) && !(plan.semester && isBeyond(slot, plan.semester, madeBefore));
     const inSemester = on.start >= semester.start && on.end <= semester.end;
-    const stays = generated.some((g) => sameRange(g.on, on)) || (ownDates && (sameWindow || inSemester));
+    const holds = hasLeaveDay && inSemester && (hasTrip(slot) || wroteOn);
+    const stays = holds || generated.some((g) => sameRange(g.on, on)) || (ownDates && (sameWindow || inSemester));
+    if (holds && slot.kind === "weekend") held.push(o);
+    if (holds) heldIds.add(slot.id);
     // an empty weekend only stays for dates the student chose
     if (!hasTrip(slot) && !wroteOn && !(plan.semester && ownDates && stays)) continue;
     if (!stays) (hasTrip(slot) ? lost : lostNotes).push(slot);
@@ -150,6 +194,8 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
 
   const taken = new Set(old.map((s) => s.id));
   for (const { slot, on } of free) {
+    // don't offer the days of a weekend that stayed a second time
+    if (slot.kind === "weekend" && held.some((h) => rangesOverlap(h.on, on))) continue;
     // a first calendar keeps the plain ids, so every new plan's look the same
     let id = old.length ? datedId({ slot, on }) : slot.id;
     while (taken.has(id)) id += "_2";
@@ -157,7 +203,9 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
     kept.push({ ...slot, id });
   }
 
-  const slots = kept.sort(byDate);
+  // A slot kept on its own days can still carry a number the new calendar has
+  // given to other days. The kept one keeps its name.
+  const slots = uniqueNames(kept.sort(byDate), (s) => heldIds.has(s.id), semester);
   const placements: Placements = {};
   for (const s of slots) if (plan.placements[s.id]) placements[s.id] = plan.placements[s.id];
   return { slots, placements, deletedAutoSlots, lost, lostNotes, moved };

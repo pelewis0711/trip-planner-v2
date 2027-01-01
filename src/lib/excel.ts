@@ -1,6 +1,7 @@
 // Direct port of v1's Excel export (reference-v1-app.html:1787-1960), using the
 // `xlsx` package (installed from SheetJS's own CDN — the npm-registry release is
 // frozen on an old, unpatched build) instead of a CDN <script> loaded at runtime.
+import { searchCity } from "@/lib/calc/searchCity";
 import type { CellObject } from "xlsx";
 import type { Plan } from "@/lib/store/plan";
 import { usePlanStore } from "@/lib/store/plan";
@@ -25,7 +26,7 @@ import { resolveHome } from "@/lib/resolveHome";
 import { convert, formatMoney, SYMBOLS, RATES_AS_OF } from "@/lib/calc/currency";
 import { slotWarnings } from "@/lib/calc/warnings";
 import { pickedActivities } from "@/lib/calc/activities";
-import { iso, nice, stopDates, legDateFor } from "@/lib/calc/dates";
+import { iso, nice, stopDates, legDateFor, slotYear, crossesNewYear } from "@/lib/calc/dates";
 import { BAGS } from "@/lib/calc/pricing";
 import {
   airbnbUrl,
@@ -59,19 +60,21 @@ export function buildXlsxSheets(
   const slots = getSlotsForPlan(plan);
   const ordered = slots.filter((s) => plan.placements[s.id]?.stops.length);
 
-  // Slot.s/.e are [month, day] with no year, so a custom semester's year
-  // and month range are pulled from its ISO start/end (assumed to fall
-  // within a single calendar year — true for any one study-abroad term).
+  // Slot.s/.e are [month, day] with no year, so each slot's year comes from
+  // slotYear: a fall semester can run into January of the next one.
   const semYear = plan.semester ? Number(plan.semester.start.slice(0, 4)) : 2027;
   const semStartMonth = plan.semester ? Number(plan.semester.start.slice(5, 7)) : 1;
+  const semEndYear = plan.semester ? Number(plan.semester.end.slice(0, 4)) : 2027;
   const semEndMonth = plan.semester ? Number(plan.semester.end.slice(5, 7)) : 5;
+  const yearLabel = semEndYear > semYear ? `${semYear}–${semEndYear}` : String(semYear);
+  const yearOf = (s: Slot) => slotYear(s, plan.semester);
 
   const useLive = !!plan.useLivePrices;
   const defaultTravelers = plan.defaultTravelers ?? 1;
   const travelersOf = (s: Slot) => travelersFor(plan.placements[s.id], defaultTravelers);
   const costsFor = (s: Slot): SlotCosts & { liveLegIndexes: Set<number> } =>
     useLive
-      ? liveSlotCosts(s.id, s, plan.placements[s.id].stops, ctx, semYear, livePrices, travelersOf(s))
+      ? liveSlotCosts(s.id, s, plan.placements[s.id].stops, ctx, plan.semester, livePrices, travelersOf(s))
       : { ...slotCosts(s.id, plan.placements[s.id].stops, ctx, travelersOf(s)), liveLegIndexes: new Set<number>() };
 
   const routeOf = (s: Slot) =>
@@ -81,12 +84,12 @@ export function buildXlsxSheets(
   const flagsOf = (s: Slot) => {
     const stops = plan.placements[s.id]?.stops ?? [];
     const legs = slotCosts(s.id, stops, ctx, travelersOf(s)).legs;
-    return slotWarnings(s, stops, legs, ctx.tripOf)
+    return slotWarnings(s, stops, legs, ctx.tripOf, yearOf(s))
       .map((w) => (w.lv === "red" ? "⚠ " : "◔ ") + w.msg)
       .join("  |  ");
   };
   const g = useLive
-    ? liveAdjustedGrandTotals(plan.placements, ctx, slots, semYear, livePrices, defaultTravelers)
+    ? liveAdjustedGrandTotals(plan.placements, ctx, slots, plan.semester, livePrices, defaultTravelers)
     : grandTotals(plan.placements, ctx, defaultTravelers);
   const nightsAll = ordered.reduce((n, s) => n + nightsOf(s), 0);
   const today = new Date().toLocaleDateString();
@@ -148,7 +151,6 @@ export function buildXlsxSheets(
     ]);
   });
   const buf = g.total * 0.12;
-  const eurail = studyingInEurope ? 296 : 0;
   bud.push(
     [],
     ["TOTALS", "", "", nightsAll, "", XM(g.travel), XM(g.lodg), XM(g.lodgGroup), XM(g.food), XM(g.act), XM(g.total), XM(g.totalGroup), bt.booked ? XM(bt.blend) : "", bt.booked ? XM(bt.blend - bt.est) : ""],
@@ -157,8 +159,8 @@ export function buildXlsxSheets(
     ["Trips subtotal (estimates, group)", "", "", "", "", "", "", "", "", "", XM(g.totalGroup)],
     ["Projected spend (booked actuals where entered, per person)", "", "", "", "", "", "", "", "", "", XM(bt.blend)],
     ["+12% contingency buffer", "", "", "", "", "", "", "", "", "", XM(buf)],
-    ...(studyingInEurope ? [["Optional: Eurail Global Pass (Youth, 10d/2mo)", "", "", "", "", "", "", "", "", "", XM(296)] as Row] : []),
-    [`ESTIMATED GRAND TOTAL (projection + buffer${studyingInEurope ? " + Eurail" : ""}, per person)`, "", "", "", "", "", "", "", "", "", XM(bt.blend + buf + eurail)],
+    ...(studyingInEurope ? [["Rail pass (optional, not included)"] as Row] : []),
+    ["ESTIMATED GRAND TOTAL (projection + buffer, per person)", "", "", "", "", "", "", "", "", "", XM(bt.blend + buf)],
     []
   );
   if (plan.budget) {
@@ -196,7 +198,7 @@ export function buildXlsxSheets(
     const stops = plan.placements[s.id].stops;
     const c = costsFor(s);
     const travelers = travelersOf(s);
-    const stopSd = stopDates(s, stops, semYear);
+    const stopSd = stopDates(s, stops, yearOf(s));
     const multi = stops.length > 1;
     tp.push([`■ ${s.label} — ${s.date}${s.note ? `  (${s.note})` : ""}`]);
     tp.push(["Route", [plan.home, ...stops.map((st) => ctx.tripOf(st.tripId)?.n ?? "?"), plan.home].join(" → ")]);
@@ -250,25 +252,28 @@ export function buildXlsxSheets(
   /* ---- Sheet 3: Calendar (month grid) ---- */
 
   const cal: Row[] = [
-    [`SEMESTER CALENDAR — ${semYear} (${plan.name || "Plan"})`],
+    [`SEMESTER CALENDAR — ${yearLabel} (${plan.name || "Plan"})`],
     ["Trips appear on every day they cover."],
     [],
   ];
   const daySlot = (d: Date): string | null => {
     for (const s of slots) {
-      const sd = new Date(semYear, s.s[0] - 1, s.s[1]);
-      const ed = new Date(semYear, s.e[0] - 1, s.e[1]);
+      const sd = new Date(yearOf(s), s.s[0] - 1, s.s[1]);
+      const ed = new Date(yearOf(s) + (crossesNewYear(s) ? 1 : 0), s.e[0] - 1, s.e[1]);
       if (d >= sd && d <= ed && plan.placements[s.id]?.stops.length) return routeOf(s);
     }
     return null;
   };
-  for (let m = semStartMonth; m <= semEndMonth; m++) {
-    cal.push([`${MONTH_NAMES[m]} ${semYear}`]);
+  // Months counted from year 0, so the range carries on past December.
+  for (let i = semYear * 12 + semStartMonth - 1; i <= semEndYear * 12 + semEndMonth - 1; i++) {
+    const y = Math.floor(i / 12);
+    const m = (i % 12) + 1;
+    cal.push([`${MONTH_NAMES[m]} ${y}`]);
     cal.push(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
-    const dim = new Date(semYear, m, 0).getDate();
+    const dim = new Date(y, m, 0).getDate();
     let week: string[] = ["", "", "", "", "", "", ""];
     for (let d = 1; d <= dim; d++) {
-      const dt = new Date(semYear, m - 1, d);
+      const dt = new Date(y, m - 1, d);
       const dow = (dt.getDay() + 6) % 7;
       const r = daySlot(dt);
       week[dow] = r ? `${d} · ${r}` : String(d);
@@ -284,7 +289,7 @@ export function buildXlsxSheets(
   const wk: Row[] = [
     [`SLOT-BY-SLOT CALENDAR — ${plan.name || "Plan"}`],
     [],
-    ["Slot", `Dates (${semYear})`, "Type", "Note", "Route", "Places", "Nights", "Travelers", "Cost (per person)", "Cost (group)", "Warnings"],
+    ["Slot", `Dates (${yearLabel})`, "Type", "Note", "Route", "Places", "Nights", "Travelers", "Cost (per person)", "Cost (group)", "Warnings"],
   ];
   slots.forEach((s) => {
     const filled = plan.placements[s.id]?.stops.length;
@@ -311,7 +316,7 @@ export function buildXlsxSheets(
   const legsWithDates = (s: Slot) => {
     const stops = plan.placements[s.id].stops;
     const legs = slotCosts(s.id, stops, ctx, travelersOf(s)).legs;
-    const sd = stopDates(s, stops, semYear);
+    const sd = stopDates(s, stops, yearOf(s));
     return legs.map((l, i) => ({ ...l, d: legDateFor(sd, stops.length, legs.length, i) }));
   };
 
@@ -347,7 +352,7 @@ export function buildXlsxSheets(
   lk.push([], ["🛏️ LODGING (estimate) — links open with your dates + travelers pre-filled"], ["Slot", "City", "Check-in", "Check-out", "Nights", "Travelers", "Tier chosen", "Search 1", "Search 2", "Search 3"]);
   let anyStay = false;
   ordered.forEach((s) => {
-    const sd = stopDates(s, plan.placements[s.id].stops, semYear);
+    const sd = stopDates(s, plan.placements[s.id].stops, yearOf(s));
     const travelers = travelersOf(s);
     plan.placements[s.id].stops.forEach((st, i) => {
       if (st.nights < 1) return;
@@ -373,7 +378,7 @@ export function buildXlsxSheets(
       if (!t) return;
       lk.push([s.label, t.n, `(all ${t.n} activities & tickets)`, "", XL("GetYourGuide", getYourGuideUrl(t.n))]);
       pickedActivities(t, st.act).forEach(({ name, price, listed }) => {
-        if (listed) lk.push([s.label, t.n, name, price ? XM(price) : "free", XL("Find tickets", getYourGuideUrl(`${name} ${t.n}`))]);
+        if (listed) lk.push([s.label, t.n, name, price ? XM(price) : "free", XL("Find tickets", getYourGuideUrl(`${name} ${searchCity(t.n)}`))]);
       });
     });
   });

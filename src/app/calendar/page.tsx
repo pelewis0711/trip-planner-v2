@@ -4,7 +4,10 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useActivePlan, usePlanStore } from "@/lib/store/plan";
 import { usePlanReady } from "@/lib/store/usePlanReady";
-import { getSlotsForPlan } from "@/lib/calc/semester";
+import { sharedDaysWarning } from "@/lib/calc/changeSemester";
+import { DEFAULT_SEMESTER, getSlotsForPlan } from "@/lib/calc/semester";
+import { nightsLeft, slotYear } from "@/lib/calc/dates";
+import { cutNotice } from "@/lib/calc/warnings";
 import { makeCtx } from "@/lib/calc/context";
 import { travelersFor } from "@/lib/calc/costs";
 import { schengenDays, schengenStatus } from "@/lib/calc/schengen";
@@ -35,7 +38,6 @@ function Calendar() {
   const activePlan = useActivePlan();
   const { home, bag, placements, semester } = activePlan;
   const slots = useMemo(() => getSlotsForPlan(activePlan), [activePlan]);
-  const year = semester ? Number(semester.start.slice(0, 4)) : 2027;
   const addStop = usePlanStore((s) => s.addStop);
   const removeStop = usePlanStore((s) => s.removeStop);
   const clearAll = usePlanStore((s) => s.clearAll);
@@ -55,6 +57,7 @@ function Calendar() {
   const [trayOpen, setTrayOpen] = useState(false);
   const [editDates, setEditDates] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const tray = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -91,6 +94,12 @@ function Calendar() {
   const schStatus = schengenStatus(schDays);
 
   function place(slotId: string, tripId: string) {
+    const slot = slotOf(slotId);
+    const trip = ctx.tripOf(tripId);
+    if (slot && trip) {
+      const fits = Math.min(trip.g, nightsLeft(slot, placements[slotId]?.stops ?? []));
+      setNotice(cutNotice(trip.n, trip.g, fits, slot));
+    }
     addStop(slotId, tripId);
     setArmedId(null);
     setTargetId(null);
@@ -195,6 +204,14 @@ function Calendar() {
         </div>
 
         <div>
+          {notice && (
+            <div role="status" className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-warning/10 py-1.5 pr-2 pl-4 text-sm text-warning">
+              {notice}
+              <button type="button" onClick={() => setNotice(null)} className="btn btn-sm">
+                OK
+              </button>
+            </div>
+          )}
           {armedId && (
             <div role="status" className="sticky top-[4.5rem] z-10 mb-3 flex items-center justify-between gap-3 rounded-lg bg-primary py-1.5 pr-2 pl-4 text-sm font-medium text-white">
               Choose a weekend for {ctx.tripOf(armedId)?.n}
@@ -209,7 +226,8 @@ function Calendar() {
                 <SlotCard
                   key={slot.id}
                   slot={slot}
-                  year={year}
+                  year={slotYear(slot, semester)}
+                  sharedDays={sharedDaysWarning(slot, slots, placements, semester ?? DEFAULT_SEMESTER)}
                   placement={placements[slot.id]}
                   ctx={ctx}
                   travelers={travelersFor(placements[slot.id], activePlan.defaultTravelers ?? 1)}
@@ -229,7 +247,7 @@ function Calendar() {
               {editDates &&
                 (adding ? (
                   <NewSlotForm
-                    min={semester?.start ?? `${year}-01-01`}
+                    min={semester?.start ?? "2027-01-01"}
                     onCancel={() => setAdding(false)}
                     onAdd={(label, start, end) => {
                       addSlot(label, start, end, "weekend");
@@ -252,7 +270,7 @@ function Calendar() {
               placements={placements}
               armed={!!armedId}
               targetId={targetId}
-              year={year}
+              semester={semester}
               tripName={(id) => ctx.tripOf(id)?.n ?? "?"}
               onActivate={pickDay}
               onDropTrip={place}
@@ -261,7 +279,7 @@ function Calendar() {
         </div>
       </div>
 
-      {editingSlot && <EditModal slot={editingSlot} ctx={ctx} year={year} onClose={() => setEditingSlotId(null)} />}
+      {editingSlot && <EditModal slot={editingSlot} ctx={ctx} year={slotYear(editingSlot, semester)} onClose={() => setEditingSlotId(null)} />}
     </div>
   );
 }

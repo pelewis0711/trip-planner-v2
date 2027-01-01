@@ -6,6 +6,7 @@ import type { Placement } from "@/lib/calc/types";
 import type { PlannerCtx } from "@/lib/calc/context";
 import { slotCosts } from "@/lib/calc/costs";
 import { slotWarnings } from "@/lib/calc/warnings";
+import { crossesNewYear } from "@/lib/calc/dates";
 import { usePlanStore } from "@/lib/store/plan";
 import { formatMoney } from "@/lib/calc/currency";
 import TripPhoto from "@/components/TripPhoto";
@@ -33,6 +34,7 @@ export default function SlotCard({
   targeted,
   editMode,
   year,
+  sharedDays,
   onActivate,
   onDropTrip,
   onEdit,
@@ -51,6 +53,8 @@ export default function SlotCard({
   targeted?: boolean;
   editMode?: boolean;
   year: number;
+  /** Another trip is on some of these days. A warning only. */
+  sharedDays?: string | null;
   onActivate: () => void;
   onDropTrip: (tripId: string) => void;
   onEdit: () => void;
@@ -63,7 +67,7 @@ export default function SlotCard({
   const stops = placement?.stops ?? [];
   const hasStops = stops.length > 0;
   const costs = hasStops ? slotCosts(slot.id, stops, ctx, travelers) : null;
-  const warnings = hasStops ? slotWarnings(slot, stops, costs!.legs, ctx.tripOf) : [];
+  const warnings = hasStops ? slotWarnings(slot, stops, costs!.legs, ctx.tripOf, year) : [];
 
   const [label, setLabel] = useState(slot.label);
   const [note, setNote] = useState(slot.note ?? "");
@@ -73,7 +77,7 @@ export default function SlotCard({
 
   if (editMode) {
     const startValue = toDateValue(year, slot.s);
-    const endValue = toDateValue(year, slot.e);
+    const endValue = toDateValue(crossesNewYear(slot) ? year + 1 : year, slot.e);
     const setDates = (change: Partial<Pick<Slot, "s" | "e">>) => {
       const next = { s: slot.s, e: slot.e, ...draft, ...change };
       if (endsBeforeStart(next)) return setDraft(next);
@@ -203,6 +207,7 @@ export default function SlotCard({
           ))}
         </ul>
       )}
+      {hasStops && sharedDays && <p className="mt-1.5 text-xs leading-snug text-warning">{sharedDays}</p>}
       <div className="mt-auto flex gap-2 pt-3">
         {armed ? (
           <button type="button" onClick={onActivate} className="btn btn-primary btn-sm flex-1">Add here</button>

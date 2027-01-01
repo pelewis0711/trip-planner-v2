@@ -100,7 +100,7 @@ describe("choosing a term", () => {
     await open();
     for (const t of ["fall", "winter", "spring", "fall", "spring", "winter", "fall"]) await click(t);
     await click("Save");
-    expect(result!.semester).toEqual(smartDefaultSemester("fall"));
+    expect(result!.semester).toEqual({ ...smartDefaultSemester("fall"), leaveDay: "fri" });
   });
 
   it("asks before replacing dates or breaks the student entered", async () => {

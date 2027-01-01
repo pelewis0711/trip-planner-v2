@@ -13,7 +13,8 @@ import ProgramSearchPicker from "@/components/ProgramSearchPicker";
 // Neutral, computed-from-today starting point (same helper onboarding uses)
 // -- NOT a hardcoded date range, so this panel never surfaces one specific
 // student's program as if it were everyone's default.
-const template = (plan: Plan) => smartDefaultSemester(termOf(plan.semester));
+// the usual dates for the term; the day they leave is theirs, not the term's
+const template = (plan: Plan) => ({ ...smartDefaultSemester(termOf(plan.semester)), leaveDay: plan.semester?.leaveDay });
 
 export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: () => void }) {
   const regenerateSlotsFor = usePlanStore((s) => s.regenerateSlotsFor);
@@ -53,7 +54,7 @@ export default function SemesterPanel({ plan, onClose }: { plan: Plan; onClose: 
         <p className="text-sm text-muted">
           These dates decide which weekends this plan has. Trips stay on their dates. You&apos;ll be asked before any trip or note is removed, or a trip gets new dates.
         </p>
-        <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm(sem)} />
+        <ProgramSearchPicker key={pickerKey} onApply={(sem) => setForm({ ...sem, leaveDay: form.leaveDay })} />
         <SemesterDatesForm
           value={form}
           onChange={(next) => {
