@@ -124,12 +124,19 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
       else if (g && rangesOverlap(g.on, o.on)) claim(o, g, false);
     }
   }
+  // With a leave day, a break takes over the weekends it touches and changing the
+  // day shifts every weekend. A trip or note whose days are still in the semester
+  // stays exactly as it was.
+  const hasLeaveDay = !!(plan.semester?.leaveDay || semester.leaveDay);
+  const held: Dated[] = [];
   for (const o of open) {
     const { slot, on } = o;
     const wroteOn = !!slot.note || (!!plan.semester && isRenamed(o));
     const ownDates = !generatedBefore.some((g) => sameRange(g.on, on)) && !(plan.semester && isBeyond(slot, plan.semester, madeBefore));
     const inSemester = on.start >= semester.start && on.end <= semester.end;
-    const stays = generated.some((g) => sameRange(g.on, on)) || (ownDates && (sameWindow || inSemester));
+    const holds = hasLeaveDay && inSemester && (hasTrip(slot) || wroteOn);
+    const stays = holds || generated.some((g) => sameRange(g.on, on)) || (ownDates && (sameWindow || inSemester));
+    if (holds && slot.kind === "weekend") held.push(o);
     // an empty weekend only stays for dates the student chose
     if (!hasTrip(slot) && !wroteOn && !(plan.semester && ownDates && stays)) continue;
     if (!stays) (hasTrip(slot) ? lost : lostNotes).push(slot);
@@ -144,6 +151,8 @@ export function changeSemester(plan: CalendarPlan, semester: SemesterConfig, kee
 
   const taken = new Set(old.map((s) => s.id));
   for (const { slot, on } of free) {
+    // don't offer the days of a weekend that stayed a second time
+    if (slot.kind === "weekend" && held.some((h) => rangesOverlap(h.on, on))) continue;
     // a first calendar keeps the plain ids, so every new plan's look the same
     let id = old.length ? datedId({ slot, on }) : slot.id;
     while (taken.has(id)) id += "_2";

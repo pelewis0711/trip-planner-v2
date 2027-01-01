@@ -359,3 +359,97 @@ describe("importing a plan", () => {
     expect(long.slots!.every((s) => s.kind !== ("boom" as string) && s.id !== "__proto__")).toBe(true);
   });
 });
+
+// a trip whose days are still in the semester is never removed
+describe("semester changes with a leave day", () => {
+  const post = S.breaks.filter((b) => b.kind === "post");
+  const spring = (start: string, end = "2027-03-21") => ({ ...S.breaks[0], start, end });
+  const withSpring = (start: string, end?: string) => ({ breaks: [spring(start, end), ...post] });
+  const add = (date: string, tripId: string) => {
+    const { id } = slotOn(date)!;
+    store().addStop(id, tripId);
+    return id;
+  };
+  let munich: string;
+
+  beforeEach(() => {
+    usePlanStore.setState(initial, true);
+    store().setOnboardingDefaults("Prague", { ...S, leaveDay: "fri", ...withSpring("2027-03-15") }, true, "USD");
+    munich = add("Mar 12–14", "munich");
+    store().setActual(munich, "tr", 120);
+    store().setTravelersFor(munich, 3);
+    store().updateSlotNote(munich, "Tickets bought");
+  });
+
+  /** Saves, and checks the trip in `id` is exactly as it was and nothing was warned. */
+  const keeps = (id: string, next: Partial<SemesterConfig>) => {
+    const slot = plan().slots!.find((s) => s.id === id)!;
+    const saved = plan().placements[id];
+    expect(lost(next)).toEqual([]);
+    expect(semesterWarning(plan(), { ...plan().semester!, ...next })).toBeNull();
+    change(next);
+    const now = plan().slots!.find((s) => s.id === id)!;
+    expect(now).toMatchObject({ s: slot.s, e: slot.e, date: slot.date, kind: slot.kind });
+    expect(plan().placements[id]).toEqual(saved);
+    noOrphans();
+    const again = { slots: plan().slots, placements: plan().placements };
+    change({});
+    expect({ slots: plan().slots, placements: plan().placements }).toEqual(again);
+  };
+
+  it("break starting earlier takes over the trip's weekend", () => {
+    keeps(munich, withSpring("2027-03-13"));
+    expect(slotOn("Mar 12–21")).toBeDefined();
+    expect(slotOn("Mar 12–14")).toMatchObject({ id: munich, note: "Tickets bought" });
+  });
+
+  it("and moving the break back leaves one weekend with the trip", () => {
+    keeps(munich, withSpring("2027-03-13"));
+    keeps(munich, withSpring("2027-03-15"));
+    expect(plan().slots!.filter((s) => s.date === "Mar 12–14")).toHaveLength(1);
+  });
+
+  it("break ending later takes over the next weekend", () => {
+    const id = add("Mar 26–28", "rome");
+    keeps(id, withSpring("2027-03-15", "2027-03-27"));
+  });
+
+  it("a break added over the weekend", () => {
+    const week = { id: "x", label: "Reading week", start: "2027-03-08", end: "2027-03-14", kind: "break" as const };
+    keeps(munich, { breaks: [...plan().semester!.breaks, week] });
+  });
+
+  it("two trips swallowed by one break both stay, apart", () => {
+    const vienna = add("Mar 5–7", "vienna");
+    const saved = plan().placements[vienna];
+    keeps(munich, withSpring("2027-03-06"));
+    expect(plan().placements[vienna]).toEqual(saved);
+    expect(where()).toEqual({ vienna: "Mar 5–7", munich: "Mar 12–14" });
+  });
+
+  it.each(["thu", "sat", undefined] as const)("leave day changed to %s", (leaveDay) => {
+    keeps(munich, { leaveDay });
+    // the same days aren't offered a second time as an empty weekend
+    expect(plan().slots!.filter((s) => s.kind === "weekend" && s.s[0] === 3 && s.s[1] >= 11 && s.s[1] <= 14)).toHaveLength(1);
+  });
+
+  it("leave day added to a plan without one", () => {
+    change({ leaveDay: undefined });
+    const id = add("Apr 10–11", "rome");
+    keeps(id, { leaveDay: "thu" });
+  });
+
+  it("the break a trip is in is removed or moved away", () => {
+    const id = add("Mar 15–21", "paris");
+    const saved = plan().placements[id];
+    for (const breaks of [post, [spring("2027-04-12", "2027-04-18"), ...post]]) {
+      expect(lost({ breaks })).toEqual([]);
+    }
+    keeps(id, { breaks: post });
+    expect(plan().placements[id]).toEqual(saved);
+  });
+
+  it("still names a trip whose days are outside the new semester", () => {
+    expect(lost({ start: "2027-03-14" })).toEqual(["munich"]);
+  });
+});
