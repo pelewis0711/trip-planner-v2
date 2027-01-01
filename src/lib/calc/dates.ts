@@ -8,12 +8,13 @@ export const MO_SHORT: Record<number, string> = {
   7: "Jul", 8: "Aug", 9: "Sep", 10: "Oct", 11: "Nov", 12: "Dec",
 };
 
-// A fixed year is fine here regardless of the plan's actual semester year --
-// this only measures the span's length in days, and both endpoints use the
-// same year so it cancels out (as long as the span doesn't cross Dec 31).
+// A Slot has no year, so any fixed one measures the span -- except that a
+// break over New Year ends in the following one. Only a wrap of more than half
+// a year counts, so a mistyped end date just before the start doesn't become
+// a year-long break.
 export function slotSpanDays(s: Slot): number {
   const a = new Date(2027, s.s[0] - 1, s.s[1]);
-  const b = new Date(2027, s.e[0] - 1, s.e[1]);
+  const b = new Date(s.s[0] - s.e[0] > 6 ? 2028 : 2027, s.e[0] - 1, s.e[1]);
   return Math.round((b.getTime() - a.getTime()) / 86400000) + 1;
 }
 

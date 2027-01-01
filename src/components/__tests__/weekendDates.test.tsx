@@ -8,7 +8,7 @@ import { TRIPS } from "@/data/trips";
 import { bookingComUrl, googleFlightsUrl } from "@/lib/calc/booking";
 import { makeCtx } from "@/lib/calc/context";
 import { blendedTotals, slotCosts, travelersFor, tripPriceRange } from "@/lib/calc/costs";
-import { iso, legDateFor, stopDates } from "@/lib/calc/dates";
+import { iso, legDateFor, nightsLeft, slotSpanDays, stopDates } from "@/lib/calc/dates";
 import { formatMoney } from "@/lib/calc/currency";
 import { generateSlots, type LeaveDay, type SemesterConfig } from "@/lib/calc/semester";
 import { backLate, cutNotice } from "@/lib/calc/warnings";
@@ -143,5 +143,28 @@ describe("the price range on Itinerary", () => {
     expect(container.textContent).toContain(`Any picks: ${formatMoney(range.floor, "USD")}–${formatMoney(range.ceiling, "USD")}`);
     await act(async () => root.unmount());
     container.remove();
+  });
+});
+
+describe("a break over New Year", () => {
+  const fall: SemesterConfig = {
+    start: "2026-09-07",
+    end: "2027-01-15",
+    breaks: [{ id: "h", label: "Holiday Break", start: "2026-12-19", end: "2027-01-05", kind: "break" }],
+    leaveDay: "fri",
+  };
+
+  it("counts its days, fills a new trip's nights and only warns when they run past it", () => {
+    usePlanStore.setState(initial, true);
+    store().setOnboardingDefaults("Prague", fall, true, "USD");
+    const slot = plan().slots!.find((s) => s.id === "cb_h")!;
+    expect(slotSpanDays(slot)).toBe(19);
+
+    store().addStop(slot.id, "rome");
+    const stops = plan().placements[slot.id].stops;
+    expect(stops[0].nights).toBe(3);
+    expect(nightsLeft(slot, stops)).toBe(15);
+    expect(backLate(slot, stops, 2026)).toBeNull();
+    expect(backLate(slot, [{ ...stops[0], nights: 19 }], 2026)).toBe("Gets you back Wednesday, Jan 6.");
   });
 });
